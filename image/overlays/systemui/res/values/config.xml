@@ -1,0 +1,13 @@
+<resources>
+    <!--
+        Large displays get a window menu handle at the top of each app, and no setting turns it off.
+        It is reduced to a transparent pixel: with no size at all it would catch every touch.
+    -->
+    <dimen name="app_handle_height">0px</dimen>
+    <dimen name="app_handle_width">0px</dimen>
+    <dimen name="desktop_mode_fullscreen_decor_caption_height">1px</dimen>
+    <dimen name="desktop_mode_fullscreen_decor_caption_width">1px</dimen>
+    <dimen name="desktop_mode_fullscreen_decor_caption_horizontal_padding_default">0px</dimen>
+    <dimen name="desktop_mode_fullscreen_decor_caption_horizontal_padding_hovered">0px</dimen>
+    <dimen name="desktop_mode_fullscreen_decor_caption_horizontal_padding_touched">0px</dimen>
+</resources>

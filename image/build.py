@@ -62,11 +62,18 @@ REMOVED_FROM_VENDOR = (
     "etc/vintf/manifest/android.hardware.sensors-multihal.xml",
     "etc/permissions/android.hardware.sensor.*.xml",
 )
+# The agent takes its place as home screen, an empty one that the desktop never shows.
+REMOVED_FROM_SYSTEM_EXT = ("priv-app/Launcher3QuickStep",)
+
 AGENT_APK = HERE.parent / "agent/build/outputs/apk/release/agent-release-unsigned.apk"
 # Apps signed with the platform key may open the vsock connection to the desktop program.
 AGENT_POLICY = (
     "(allow platform_app self (vsock_socket (create connect read write getattr getopt setopt shutdown)))"
 )
+
+# Android looks for a layout named after the keyboard of the engine before the generic one.
+GENERIC_KEYS = "system/usr/keylayout/Generic.kl"
+ENGINE_KEYS = "usr/keylayout/Crosvm_Virtio_Keyboard_0.kl"
 
 GPU_DRIVER = ("lib64/hw/vulkan.ranchu.so", "lib64/libzstd.so")
 # Every app loads the driver in its own process, SELinux allows that for this label only.
@@ -238,13 +245,13 @@ def sign(build_tools, unsigned, signed):
     return signed
 
 
-def build_overlay(build_tools, framework, work):
-    compiled, linked = work / "overlay.zip", work / "overlay.apk"
-    run(build_tools / "aapt2", "compile", "--dir", HERE / "overlay/res", "-o", compiled)
-    run(build_tools / "aapt2", "link", "-o", linked, "--manifest", HERE / "overlay/AndroidManifest.xml",
+def build_overlay(build_tools, framework, name, work):
+    source, compiled, linked = HERE / "overlays" / name, work / f"{name}.zip", work / f"{name}.apk"
+    run(build_tools / "aapt2", "compile", "--dir", source / "res", "-o", compiled)
+    run(build_tools / "aapt2", "link", "-o", linked, "--manifest", source / "AndroidManifest.xml",
         "-I", framework, "--min-sdk-version", 37, "--target-sdk-version", 37,
         "--no-resource-deduping", compiled)
-    return sign(build_tools, linked, work / "VertolisFramework.apk")
+    return sign(build_tools, linked, work / f"{name}_overlay.apk")
 
 
 def mark_as_new_build(properties, added):
@@ -263,6 +270,21 @@ def mark_as_new_build(properties, added):
     properties.write_text(text)
 
 
+def write_keys(generic, target):
+    """Makes Escape go back, as there is no navigation bar. Recent apps ignore it as a mere fallback."""
+    text, count = re.subn(r"^(key 1\s+)ESCAPE$", r"\1BACK", generic.read_text(), flags=re.M)
+    if count != 1:
+        sys.exit("the generic key layout changed, Escape was not found")
+    target.write_text(text)
+    return target
+
+
+def unpack(partitions, name, work):
+    tree = work / name
+    run("fsck.erofs", f"--extract={tree}", "--preserve", partitions.path(f"{name}_a"))
+    return tree
+
+
 def repack(partitions, name, tree, contexts):
     image = partitions.path(f"{name}_a")
     image.unlink()
@@ -270,27 +292,32 @@ def repack(partitions, name, tree, contexts):
         f"--file-contexts={contexts}", image, tree)
 
 
-def customize(partitions, gpu_driver, build_tools, work):
-    system, vendor, odm = work / "system", work / "vendor", work / "odm"
-    run("fsck.erofs", f"--extract={system}", "--no-preserve", partitions.path("system_a"))
-    run("fsck.erofs", f"--extract={vendor}", "--preserve", partitions.path("vendor_a"))
-    run("fsck.erofs", f"--extract={odm}", "--preserve", partitions.path("odm_a"))
-
-    for pattern in REMOVED_FROM_VENDOR:
-        matches = list(vendor.glob(pattern))
+def remove(tree, patterns):
+    for pattern in patterns:
+        matches = list(tree.glob(pattern))
         if not matches:
             sys.exit(f"nothing to remove for {pattern}, the base image changed")
         for path in matches:
-            path.unlink()
-    overlay = build_overlay(build_tools, system / "system/framework/framework-res.apk", work)
+            shutil.rmtree(path) if path.is_dir() else path.unlink()
+
+
+def customize(partitions, gpu_driver, build_tools, work):
+    system, system_ext, vendor, odm = (
+        unpack(partitions, name, work) for name in ("system", "system_ext", "vendor", "odm")
+    )
+    remove(vendor, REMOVED_FROM_VENDOR)
+    remove(system_ext, REMOVED_FROM_SYSTEM_EXT)
+    framework = system / "system/framework/framework-res.apk"
     agent = sign(build_tools, AGENT_APK, work / "VertolisAgent.apk")
-    (vendor / "app/VertolisAgent").mkdir(mode=0o755, parents=True)
     added = {
         **gpu_driver,
-        "overlay/VertolisFramework.apk": overlay,
+        "overlay/VertolisFramework.apk": build_overlay(build_tools, framework, "framework", work),
+        "overlay/VertolisSystemUi.apk": build_overlay(build_tools, framework, "systemui", work),
         "app/VertolisAgent/VertolisAgent.apk": agent,
+        ENGINE_KEYS: write_keys(system / GENERIC_KEYS, work / "keyboard.kl"),
     }
     for name, source in added.items():
+        (vendor / name).parent.mkdir(mode=0o755, parents=True, exist_ok=True)
         shutil.copyfile(source, vendor / name)
         os.chown(vendor / name, 0, 0)
         os.chmod(vendor / name, 0o644)
@@ -306,10 +333,12 @@ def customize(partitions, gpu_driver, build_tools, work):
     contexts = work / "file_contexts"
     contexts.write_text(
         (system / "system/etc/selinux/plat_file_contexts").read_text()
+        + (system_ext / "etc/selinux/system_ext_file_contexts").read_text()
         + (vendor / "etc/selinux/vendor_file_contexts").read_text()
         + (odm / "etc/selinux/odm_file_contexts").read_text()
         + "".join(f"/vendor/{re.escape(name)} {GPU_DRIVER_LABEL}\n" for name in gpu_driver)
     )
+    repack(partitions, "system_ext", system_ext, contexts)
     repack(partitions, "vendor", vendor, contexts)
     repack(partitions, "odm", odm, contexts)
 
