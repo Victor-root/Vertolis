@@ -8,6 +8,7 @@ use anyhow::Result;
 use anyhow::anyhow;
 use anyhow::bail;
 use serde::Deserialize;
+use serde::Serialize;
 use serde_json::Value;
 use serde_json::json;
 use tokio::io::ReadHalf;
@@ -25,7 +26,10 @@ use tokio::time::timeout;
 
 use crate::app::App;
 use crate::desktop::Area;
+use crate::desktop::Pointer;
+use crate::keyboard::Keymap;
 use crate::message;
+use crate::preferences::Preferences;
 
 const PROTOCOL: u32 = 1;
 const PORT: u32 = 7000;
@@ -150,8 +154,17 @@ impl Agent {
         self.request(json!({"type": "apps"})).await
     }
 
-    pub async fn use_theme(&self, dark: bool) -> Result<()> {
-        self.order(json!({"type": "theme", "dark": dark})).await
+    pub async fn configure(&self, preferences: &Preferences) -> Result<()> {
+        self.order(with_type("configure", preferences)?).await
+    }
+
+    pub async fn use_keyboard(&self, keymap: &Keymap) -> Result<()> {
+        self.order(with_type("keyboard", keymap)?).await
+    }
+
+    /// Types text in the app that has the keyboard.
+    pub async fn type_text(&self, text: &str) -> Result<()> {
+        self.order(json!({"type": "type", "text": text})).await
     }
 
     pub async fn resize(&self, display: u32, area: Area) -> Result<()> {
@@ -169,22 +182,18 @@ impl Agent {
         self.order(json!({"type": "close", "task": task})).await
     }
 
+    pub async fn move_pointer(&self, pointer: Pointer) -> Result<()> {
+        let mut request = at(pointer, "pointer");
+        request["inside"] = pointer.inside.into();
+        self.order(request).await
+    }
+
     /// Movements are in steps of the wheel.
-    pub async fn scroll(
-        &self,
-        display: u32,
-        (x, y): (i16, i16),
-        (horizontal, vertical): (f64, f64),
-    ) -> Result<()> {
-        self.order(json!({
-            "type": "scroll",
-            "display": display,
-            "x": x,
-            "y": y,
-            "horizontal": horizontal,
-            "vertical": vertical,
-        }))
-        .await
+    pub async fn scroll(&self, pointer: Pointer, (horizontal, vertical): (f64, f64)) -> Result<()> {
+        let mut request = at(pointer, "scroll");
+        request["horizontal"] = horizontal.into();
+        request["vertical"] = vertical.into();
+        self.order(request).await
     }
 
     pub async fn shutdown(&self) -> Result<()> {
@@ -211,4 +220,20 @@ impl Agent {
         .await
         .context("Android does not answer")?
     }
+}
+
+fn at(pointer: Pointer, kind: &str) -> Value {
+    json!({
+        "type": kind,
+        "display": pointer.display,
+        "x": pointer.x,
+        "y": pointer.y,
+        "keys": pointer.keys,
+    })
+}
+
+fn with_type(kind: &str, content: &impl Serialize) -> Result<Value> {
+    let mut request = serde_json::to_value(content)?;
+    request["type"] = kind.into();
+    Ok(request)
 }

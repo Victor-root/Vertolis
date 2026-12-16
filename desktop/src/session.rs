@@ -1,5 +1,6 @@
 //! Keeps the windows of the desktop and the apps of a running Android in step.
 
+use std::cell::Cell;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -22,7 +23,8 @@ use crate::desktop::Area;
 use crate::desktop::Desktop;
 use crate::desktop::Event;
 use crate::desktop::Presentation;
-use crate::desktop::uses_dark_theme;
+use crate::keyboard::Keymap;
+use crate::preferences::Preferences;
 
 const MAIN_DISPLAY: u32 = 0;
 const OPENING_TIMEOUT: Duration = Duration::from_secs(30);
@@ -31,6 +33,8 @@ pub struct Session {
     desktop: Desktop,
     icons: PathBuf,
     state: RefCell<State>,
+    /// Known as soon as the engine has a window, long before Android runs.
+    keyboard: Cell<Option<isize>>,
     /// Signals each change of the app in front.
     changed: watch::Sender<()>,
 }
@@ -54,6 +58,7 @@ impl Session {
             desktop,
             icons,
             state: RefCell::default(),
+            keyboard: Cell::default(),
             changed: watch::Sender::default(),
         }
     }
@@ -76,7 +81,10 @@ impl Session {
         agent: Agent,
         mut contents: UnboundedReceiver<WindowContent>,
     ) -> Result<()> {
-        agent.use_theme(uses_dark_theme()).await?;
+        agent.configure(&Preferences::current()).await?;
+        if let Some(layout) = self.keyboard.get() {
+            agent.use_keyboard(&Keymap::of(layout)).await?;
+        }
         self.state.borrow_mut().agent = Some(agent);
         let session = self.clone();
         spawn_local(async move {
@@ -186,6 +194,9 @@ impl Session {
     }
 
     async fn relay(&self, event: Event) -> Result<()> {
+        if let Event::KeyboardChanged(layout) = event {
+            self.keyboard.set(Some(layout));
+        }
         let Some(agent) = self.state.borrow().agent.clone() else {
             return Ok(());
         };
@@ -204,28 +215,34 @@ impl Session {
                     agent.close(task).await?;
                 }
             }
-            Event::Wheel {
-                display,
-                pointer,
-                movement,
-            } => agent.scroll(display, pointer, movement).await?,
-            Event::AppearanceChanged => agent.use_theme(uses_dark_theme()).await?,
+            Event::Pointer(pointer) => agent.move_pointer(pointer).await?,
+            Event::Wheel { pointer, movement } => agent.scroll(pointer, movement).await?,
+            Event::KeyboardChanged(layout) => agent.use_keyboard(&Keymap::of(layout)).await?,
+            Event::Text(text) => agent.type_text(&text).await?,
+            Event::PreferencesChanged => agent.configure(&Preferences::current()).await?,
             Event::SessionEnding => {}
         }
         Ok(())
     }
 }
 
-/// Drops the sizes that the window no longer has, so that Android never lags behind the mouse.
+/// Drops the sizes that the window no longer has and the places that the mouse has already left, so
+/// that Android never lags behind.
 fn latest(events: Vec<Event>) -> Vec<Event> {
-    let resized = |event: &Event| match event {
-        Event::Resized { display, .. } => Some(*display),
-        _ => None,
-    };
     let mut kept: Vec<Event> = Vec::new();
     for event in events {
-        if let Some(display) = resized(&event) {
-            kept.retain(|other| resized(other) != Some(display));
+        match (&event, kept.last()) {
+            (Event::Resized { display, .. }, _) => {
+                kept.retain(
+                    |other| !matches!(other, Event::Resized { display: other, .. } if other == display),
+                );
+            }
+            (Event::Pointer(new), Some(Event::Pointer(old)))
+                if (new.display, new.keys, new.inside) == (old.display, old.keys, old.inside) =>
+            {
+                kept.pop();
+            }
+            _ => {}
         }
         kept.push(event);
     }
@@ -235,6 +252,7 @@ fn latest(events: Vec<Event>) -> Vec<Event> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::desktop::Pointer;
 
     fn resized(display: u32, width: u32) -> Event {
         Event::Resized {
@@ -265,6 +283,30 @@ mod tests {
                     resized(0, 300)
                 ]
             )
+        );
+    }
+
+    #[test]
+    fn clicks_survive_fast_moves() {
+        let pointer = |x, keys| {
+            Event::Pointer(Pointer {
+                display: 0,
+                x,
+                y: 0,
+                keys,
+                inside: true,
+            })
+        };
+        let events = latest(vec![
+            pointer(1, 0),
+            pointer(2, 0),
+            pointer(2, 1),
+            pointer(2, 0),
+            pointer(3, 0),
+        ]);
+        assert_eq!(
+            format!("{events:?}"),
+            format!("{:?}", vec![pointer(2, 0), pointer(2, 1), pointer(3, 0)])
         );
     }
 }

@@ -3,6 +3,7 @@
 //! They belong to the engine, which draws in them. Their title, icon, place and visibility are decided
 //! here, by a thread that receives what the user does to them.
 
+use std::cell::Cell;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -32,9 +33,6 @@ use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_RelaunchCommand;
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_RelaunchDisplayNameResource;
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_RelaunchIconResource;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Registry::HKEY_CURRENT_USER;
-use windows::Win32::System::Registry::RRF_RT_REG_DWORD;
-use windows::Win32::System::Registry::RegGetValueW;
 use windows::Win32::System::Shutdown::ShutdownBlockReasonCreate;
 use windows::Win32::System::Shutdown::ShutdownBlockReasonDestroy;
 use windows::Win32::System::Threading::SetProcessShutdownParameters;
@@ -51,20 +49,26 @@ use windows::core::HSTRING;
 use windows::core::PCWSTR;
 use windows::core::w;
 
+use crate::keyboard::layout_of;
 use crate::placement::Placement;
 use crate::placement::Placements;
+use crate::preferences::uses_dark_theme;
 use crate::text::Text;
 
 // Sent by the engine with the display in `wParam`, see `AppWindowManager` in its sources.
 const WM_WINDOW_READY: u32 = WM_APP;
 const WM_WINDOW_RESIZED: u32 = WM_APP + 1;
 const WM_CLOSE_REQUESTED: u32 = WM_APP + 2;
-const WM_WHEEL: u32 = WM_APP + 5;
+const WM_POINTER: u32 = WM_APP + 3;
+const WM_WHEEL: u32 = WM_APP + 4;
+const WM_KEYBOARD_CHANGED: u32 = WM_APP + 5;
+const WM_CHARACTER: u32 = WM_APP + 6;
 // Sent by this program to its own window.
-const WM_COMMANDS: u32 = WM_APP + 3;
-const WM_APPEARANCE_CHANGED: u32 = WM_APP + 4;
+const WM_COMMANDS: u32 = WM_APP + 16;
+const WM_PREFERENCES_CHANGED: u32 = WM_APP + 17;
 
-const THEME_SETTING: &str = "ImmersiveColorSet";
+/// What Windows calls the theme and the regional settings when they change.
+const FOLLOWED_SETTINGS: [&str; 2] = ["ImmersiveColorSet", "intl"];
 const CLASS_NAME: PCWSTR = w!("VertolisDesktop");
 const APP_WINDOW_STYLE: WINDOW_STYLE = WS_OVERLAPPEDWINDOW;
 /// Closes before the engine when the session ends. Other programs use 0x280.
@@ -102,6 +106,17 @@ impl Area {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pointer {
+    pub display: u32,
+    pub x: i16,
+    pub y: i16,
+    /// Mouse buttons and modifier keys, as Windows counts them.
+    pub keys: u16,
+    /// Whether it is over the app, or dragging from it.
+    pub inside: bool,
+}
+
 #[derive(Debug)]
 pub enum Event {
     Resized {
@@ -111,13 +126,17 @@ pub enum Event {
     CloseRequested {
         display: u32,
     },
+    Pointer(Pointer),
     /// Movements are in steps of the wheel.
     Wheel {
-        display: u32,
-        pointer: (i16, i16),
+        pointer: Pointer,
         movement: (f64, f64),
     },
-    AppearanceChanged,
+    /// The layout, as a number.
+    KeyboardChanged(isize),
+    /// Text that no key typed, such as an emoji.
+    Text(String),
+    PreferencesChanged,
     /// Windows is closing and waits for `Desktop::ready_to_end`.
     SessionEnding,
 }
@@ -152,6 +171,7 @@ impl Desktop {
             events,
             commands: command_receiver,
             ready_to_end: end_receiver,
+            half_character: Cell::new(None),
             windows: RefCell::new(Windows {
                 placements,
                 displays: HashMap::new(),
@@ -205,24 +225,6 @@ impl Desktop {
     }
 }
 
-pub fn uses_dark_theme() -> bool {
-    let mut light = 1u32;
-    let mut size = size_of_val(&light) as u32;
-    // SAFETY: `light` can hold the only type that is accepted, and `size` is its real size.
-    let read = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"),
-            w!("AppsUseLightTheme"),
-            RRF_RT_REG_DWORD,
-            None,
-            Some((&raw mut light).cast()),
-            Some(&mut size),
-        )
-    };
-    read.is_ok() && light == 0
-}
-
 fn android_density(windows_dpi: u32) -> u32 {
     windows_dpi * ANDROID_DPI / WINDOWS_DPI
 }
@@ -239,6 +241,8 @@ struct WindowThread {
     events: UnboundedSender<Event>,
     commands: mpsc::Receiver<Command>,
     ready_to_end: mpsc::Receiver<()>,
+    /// The first half of a character that comes in two messages.
+    half_character: Cell<Option<u16>>,
     /// Borrowed only by posted messages. Windows can deliver the others at any time.
     windows: RefCell<Windows>,
 }
@@ -258,9 +262,14 @@ impl WindowThread {
 
     /// Returns `None` when Windows should do what it usually does.
     fn handle(&self, owner: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
-        let display = wparam.0 as u32;
+        let display = wparam.0 as u32 & 0xffff;
         match message {
-            WM_WINDOW_READY => self.windows.borrow_mut().add(display, lparam.0),
+            WM_WINDOW_READY => {
+                self.windows.borrow_mut().add(display, lparam.0);
+                let _ = self
+                    .events
+                    .send(Event::KeyboardChanged(layout_of(window(lparam.0))));
+            }
             WM_WINDOW_RESIZED => {
                 if let Some(handle) = self.windows.borrow().handle(display) {
                     let area = Area::of(handle);
@@ -270,32 +279,63 @@ impl WindowThread {
             WM_CLOSE_REQUESTED => {
                 let _ = self.events.send(Event::CloseRequested { display });
             }
-            WM_WHEEL => {
-                let [x, y, horizontal, vertical] = [0, 16, 32, 48].map(|shift| (lparam.0 >> shift) as i16);
-                let steps = |movement: i16| f64::from(movement) / f64::from(WHEEL_DELTA);
-                let _ = self.events.send(Event::Wheel {
+            WM_POINTER | WM_WHEEL => {
+                let [x, y, third, fourth] = [0, 16, 32, 48].map(|shift| (lparam.0 >> shift) as i16);
+                let is_wheel = message == WM_WHEEL;
+                let pointer = Pointer {
                     display,
-                    pointer: (x, y),
-                    movement: (steps(horizontal), steps(vertical)),
+                    x,
+                    y,
+                    keys: (wparam.0 >> 16) as u16,
+                    inside: is_wheel || third != 0,
+                };
+                let steps = |movement: i16| f64::from(movement) / f64::from(WHEEL_DELTA);
+                let _ = self.events.send(if is_wheel {
+                    Event::Wheel {
+                        pointer,
+                        movement: (steps(third), steps(fourth)),
+                    }
+                } else {
+                    Event::Pointer(pointer)
                 });
+            }
+            WM_KEYBOARD_CHANGED => {
+                let _ = self.events.send(Event::KeyboardChanged(lparam.0));
+            }
+            WM_CHARACTER => {
+                let unit = lparam.0 as u16;
+                let units = self
+                    .half_character
+                    .take()
+                    .into_iter()
+                    .chain([unit])
+                    .collect::<Vec<_>>();
+                match String::from_utf16(&units) {
+                    Ok(text) => drop(self.events.send(Event::Text(text))),
+                    Err(_) if units.len() == 1 => self.half_character.set(Some(unit)),
+                    Err(_) => {}
+                }
             }
             WM_COMMANDS => {
                 for command in self.commands.try_iter() {
                     self.windows.borrow_mut().execute(command);
                 }
             }
-            WM_APPEARANCE_CHANGED => {
+            WM_PREFERENCES_CHANGED => {
                 self.windows.borrow().apply_theme();
-                let _ = self.events.send(Event::AppearanceChanged);
+                let _ = self.events.send(Event::PreferencesChanged);
             }
-            WM_SETTINGCHANGE => {
+            WM_SETTINGCHANGE | WM_TIMECHANGE => {
                 let changed = PCWSTR(lparam.0 as *const u16);
-                // SAFETY: Windows passes a string or nothing with this message.
-                if !changed.is_null()
-                    && unsafe { changed.to_string() }.is_ok_and(|name| name == THEME_SETTING)
-                {
+                let is_followed = message == WM_TIMECHANGE
+                    || !changed.is_null()
+                        // SAFETY: Windows passes a string or nothing with `WM_SETTINGCHANGE`.
+                        && unsafe { changed.to_string() }
+                            .is_ok_and(|name| FOLLOWED_SETTINGS.contains(&name.as_str()));
+                if is_followed {
                     // SAFETY: no pointer is passed.
-                    let _ = unsafe { PostMessageW(Some(owner), WM_APPEARANCE_CHANGED, WPARAM(0), LPARAM(0)) };
+                    let _ =
+                        unsafe { PostMessageW(Some(owner), WM_PREFERENCES_CHANGED, WPARAM(0), LPARAM(0)) };
                 }
                 return None;
             }
