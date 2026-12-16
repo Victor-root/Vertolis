@@ -247,6 +247,22 @@ def build_overlay(build_tools, framework, work):
     return sign(build_tools, linked, work / "VertolisFramework.apk")
 
 
+def mark_as_new_build(properties, added):
+    """Android looks at its built-in apps again only when the fingerprint changes."""
+    digest = hashlib.sha256(Path(__file__).read_bytes())
+    for source in added.values():
+        digest.update(source.read_bytes())
+    text, count = re.subn(
+        rf"^(ro\.vendor\.build\.fingerprint=.*/{ANDROID_BUILD})",
+        rf"\1.{digest.hexdigest()[:8]}",
+        properties.read_text(),
+        flags=re.M,
+    )
+    if count != 1:
+        sys.exit("the vendor build has no fingerprint, the base image changed")
+    properties.write_text(text)
+
+
 def repack(partitions, name, tree, contexts):
     image = partitions.path(f"{name}_a")
     image.unlink()
@@ -278,6 +294,7 @@ def customize(partitions, gpu_driver, build_tools, work):
         shutil.copyfile(source, vendor / name)
         os.chown(vendor / name, 0, 0)
         os.chmod(vendor / name, 0o644)
+    mark_as_new_build(vendor / "build.prop", added)
     with open(vendor / "build.prop", "a") as properties:
         # Keeps the network card under the name that Android's Ethernet service looks for.
         properties.write("ro.vendor.disable_rename_eth0=1\n")
@@ -388,7 +405,7 @@ def main():
     parser.add_argument("--output", type=Path, default=HERE / "out")
     parser.add_argument("--build-tools", type=Path, required=True, help="Android SDK build-tools/<version> directory")
     parser.add_argument("--data-size", type=int, default=128, help="space offered to apps in GiB, used as it fills")
-    parser.add_argument("--disk-addresses", nargs=2, default=("00:01.0", "00:01.1"), metavar=("SYSTEM", "DATA"),
+    parser.add_argument("--disk-addresses", nargs=2, default=("00:01.0", "00:02.0"), metavar=("SYSTEM", "DATA"),
                         help="PCI addresses of the disks in the virtual machine")
     parser.add_argument("--debug", action="store_true", help="open a root console on hvc1")
     options = parser.parse_args()

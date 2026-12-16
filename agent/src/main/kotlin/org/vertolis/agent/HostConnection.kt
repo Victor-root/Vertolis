@@ -8,6 +8,7 @@ import java.io.EOFException
 import java.io.FileDescriptor
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.lang.reflect.InvocationTargetException
 import java.net.SocketAddress
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -45,7 +46,8 @@ class HostConnection(private val handler: RequestHandler) {
                     response.put("result", handler.handle(request))
                 } catch (e: Exception) {
                     Log.w(TAG, "request failed", e)
-                    response.put("error", e.message ?: e.javaClass.simpleName)
+                    val cause = if (e is InvocationTargetException) e.targetException else e
+                    response.put("error", cause.message ?: cause.javaClass.simpleName)
                 }
                 send(output, response)
             }
