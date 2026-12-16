@@ -1,0 +1,92 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Victor-root <65600486+Victor-root@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 02:09:05 +0100
+Subject: [PATCH 1/3] whpx: report the compacted XSAVE size to the guest
+
+---
+ hypervisor/src/whpx/vcpu.rs | 35 ++++++++++++++++++++++++++++++++++-
+ hypervisor/src/whpx/vm.rs   |  4 ++--
+ 2 files changed, 36 insertions(+), 3 deletions(-)
+
+diff --git a/hypervisor/src/whpx/vcpu.rs b/hypervisor/src/whpx/vcpu.rs
+index 9931e5e..7fda667 100644
+--- a/hypervisor/src/whpx/vcpu.rs
++++ b/hypervisor/src/whpx/vcpu.rs
+@@ -6,6 +6,7 @@
+ 
+ use core::ffi::c_void;
+ use std::arch::x86_64::CpuidResult;
++use std::arch::x86_64::__cpuid_count;
+ use std::collections::BTreeMap;
+ use std::convert::TryInto;
+ use std::mem::size_of;
+@@ -44,6 +45,30 @@ const WHPX_EXIT_DIRECTION_MMIO_WRITE: u8 = 1;
+ const WHPX_EXIT_DIRECTION_PIO_IN: u8 = 0;
+ const WHPX_EXIT_DIRECTION_PIO_OUT: u8 = 1;
+ 
++const CPUID_XSTATE: u32 = 0xD;
++const CPUID_XSTATE_XSAVEC: u32 = 1 << 1;
++
++/// Size of the compacted XSAVE area for the user states enabled in `xcr0`.
++///
++/// Hyper-V advertises XSAVEC without XSAVES and leaves CPUID.(EAX=0DH,ECX=1):EBX at 0. Linux sizes
++/// its FPU buffers from that field and disables XSAVE, then crashes, when it is wrong.
++fn compacted_xstate_size(xcr0: u64) -> u32 {
++    const LEGACY_AREA_AND_HEADER: u32 = 512 + 64;
++    const ALIGN_64: u32 = 1 << 1;
++    (2..63)
++        .filter(|i| xcr0 & (1 << i) != 0)
++        .fold(LEGACY_AREA_AND_HEADER, |offset, i| {
++            // SAFETY: trivially safe, the host supports every state that WHPX lets the guest enable.
++            let state = unsafe { __cpuid_count(CPUID_XSTATE, i) };
++            let start = if state.ecx & ALIGN_64 != 0 {
++                offset.next_multiple_of(64)
++            } else {
++                offset
++            };
++            start + state.eax
++        })
++}
++
+ /// This is the whpx instruction emulator, useful for deconstructing
+ /// io & memory port instructions. Whpx does not do this automatically.
+ struct SafeInstructionEmulator {
+@@ -655,7 +680,7 @@ impl Vcpu for WhpxVcpu {
+             }
+             WHV_RUN_VP_EXIT_REASON_WHvRunVpExitReasonX64Cpuid => {
+                 // Safe because we know this was a CPUID exit.
+-                let entry = unsafe {
++                let mut entry = unsafe {
+                     CpuIdEntry {
+                         function: self.last_exit_context.__bindgen_anon_1.CpuidAccess.Rax as u32,
+                         index: self.last_exit_context.__bindgen_anon_1.CpuidAccess.Rcx as u32,
+@@ -684,6 +709,14 @@ impl Vcpu for WhpxVcpu {
+                         },
+                     }
+                 };
++                if entry.function == CPUID_XSTATE
++                    && entry.index == 1
++                    && entry.cpuid.eax & CPUID_XSTATE_XSAVEC != 0
++                    && entry.cpuid.ebx == 0
++                {
++                    let xcr0 = self.get_xcrs()?.get(&0).copied().unwrap_or(0);
++                    entry.cpuid.ebx = compacted_xstate_size(xcr0);
++                }
+                 Ok(VcpuExit::Cpuid { entry })
+             }
+             WHV_RUN_VP_EXIT_REASON_WHvRunVpExitReasonException => Ok(VcpuExit::Exception),
+diff --git a/hypervisor/src/whpx/vm.rs b/hypervisor/src/whpx/vm.rs
+index 6cc3d9b..934c068 100644
+--- a/hypervisor/src/whpx/vm.rs
++++ b/hypervisor/src/whpx/vm.rs
+@@ -149,8 +149,8 @@ impl WhpxVm {
+ 
+         // Setup exiting for cpuid leaves that we want crosvm to adjust, but that we can't pre-set.
+         // We can't pre-set leaves that rely on irqchip information, and we cannot pre-set leaves
+-        // that return different results per-cpu.
+-        let exit_list: Vec<u32> = vec![0x1, 0x4, 0xB, 0x1F, 0x15];
++        // that return different results per-cpu. Leaf 0xD depends on the guest's XCR0.
++        let exit_list: Vec<u32> = vec![0x1, 0x4, 0xB, 0xD, 0x1F, 0x15];
+         // safe because we own this partition, and the exit_list vec local to this function.
+         check_whpx!(unsafe {
+             WHvSetPartitionProperty(

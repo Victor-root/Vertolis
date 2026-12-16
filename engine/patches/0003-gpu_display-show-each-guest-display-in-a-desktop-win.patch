@@ -1,0 +1,178 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Victor-root <65600486+Victor-root@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 02:55:07 +0100
+Subject: [PATCH 3/3] gpu_display: show each guest display in a desktop window
+
+---
+ gpu_display/src/gpu_display_win/surface.rs    |  4 +-
+ .../virtual_display_manager.rs                | 18 +++--
+ .../src/gpu_display_win/window_manager.rs     | 70 ++++++++++++++++---
+ 3 files changed, 74 insertions(+), 18 deletions(-)
+
+diff --git a/gpu_display/src/gpu_display_win/surface.rs b/gpu_display/src/gpu_display_win/surface.rs
+index 5e1f411..7075470 100644
+--- a/gpu_display/src/gpu_display_win/surface.rs
++++ b/gpu_display/src/gpu_display_win/surface.rs
+@@ -40,11 +40,11 @@ use winapi::um::winuser::WM_CLOSE;
+ use super::keyboard_input_manager::KeyboardInputManager;
+ use super::math_util::Size2DCheckedCast;
+ use super::mouse_input_manager::MouseInputManager;
+-use super::virtual_display_manager::NoopVirtualDisplayManager as VirtualDisplayManager;
++use super::virtual_display_manager::UnscaledVirtualDisplayManager as VirtualDisplayManager;
+ #[cfg(feature = "gfxstream_display")]
+ use super::window::BasicWindow;
+ use super::window::GuiWindow;
+-use super::window_manager::NoopWindowManager as WindowManager;
++use super::window_manager::AppWindowManager as WindowManager;
+ use super::window_message_processor::GeneralMessage;
+ use super::window_message_processor::SurfaceResources;
+ use super::window_message_processor::WindowMessage;
+diff --git a/gpu_display/src/gpu_display_win/virtual_display_manager.rs b/gpu_display/src/gpu_display_win/virtual_display_manager.rs
+index a5c33b0..d2db962 100644
+--- a/gpu_display/src/gpu_display_win/virtual_display_manager.rs
++++ b/gpu_display/src/gpu_display_win/virtual_display_manager.rs
+@@ -2,6 +2,7 @@
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
++use euclid::point2;
+ use euclid::Box2D;
+ use euclid::Size2D;
+ use euclid::Transform2D;
+@@ -13,24 +14,29 @@ type HostWindowSize = Size2D<i32, HostWindowSpace>;
+ type VirtualDisplaySize = Size2D<i32, VirtualDisplaySpace>;
+ type HostToGuestTransform = Transform2D<f64, HostWindowSpace, VirtualDisplaySpace>;
+ 
+-/// This struct is managing the host window to guest display coordinates transform.
+-pub struct NoopVirtualDisplayManager {
++/// Maps the host window onto the top left corner of the guest display, one pixel to one pixel.
++///
++/// The guest display is as large as the monitor and the guest lays the application out in the area
++/// that the window shows, so resizing the window never stretches the picture.
++pub struct UnscaledVirtualDisplayManager {
++    virtual_display_size: VirtualDisplaySize,
+     host_to_guest_transform: HostToGuestTransform,
+ }
+ 
+-impl NoopVirtualDisplayManager {
++impl UnscaledVirtualDisplayManager {
+     pub fn new(
+         _host_viewport_size: &HostWindowSize,
+-        _virtual_display_size: &VirtualDisplaySize,
++        virtual_display_size: &VirtualDisplaySize,
+     ) -> Self {
+         Self {
+-            host_to_guest_transform: Default::default(),
++            virtual_display_size: *virtual_display_size,
++            host_to_guest_transform: HostToGuestTransform::identity(),
+         }
+     }
+ 
+     /// Returns the rectangle to show the virtual display in the host window coordinate.
+     pub fn get_virtual_display_projection_box(&self) -> Box2D<i32, HostWindowSpace> {
+-        Default::default()
++        Box2D::from_origin_and_size(point2(0, 0), self.virtual_display_size.cast_unit())
+     }
+ 
+     pub fn update_host_guest_transforms(&mut self, _host_viewport_size: &HostWindowSize) {}
+diff --git a/gpu_display/src/gpu_display_win/window_manager.rs b/gpu_display/src/gpu_display_win/window_manager.rs
+index f9ca33d..012bc66 100644
+--- a/gpu_display/src/gpu_display_win/window_manager.rs
++++ b/gpu_display/src/gpu_display_win/window_manager.rs
+@@ -4,36 +4,86 @@
+ 
+ use std::rc::Rc;
+ 
++use anyhow::Context;
+ use anyhow::Result;
++use base::error;
+ use base::Tube;
++use euclid::point2;
++use euclid::size2;
++use winapi::um::winuser::GWL_STYLE;
++use winapi::um::winuser::SIZE_MINIMIZED;
++use winapi::um::winuser::SWP_FRAMECHANGED;
++use winapi::um::winuser::SWP_NOZORDER;
++use winapi::um::winuser::SWP_SHOWWINDOW;
++use winapi::um::winuser::WS_CLIPCHILDREN;
++use winapi::um::winuser::WS_OVERLAPPEDWINDOW;
+ 
++use super::math_util::Rect;
+ use super::math_util::Size;
+ use super::surface::DisplayProperties;
+ use super::window::GuiWindow;
+ use super::window_message_processor::WindowPosMessage;
++use super::window_message_processor::WM_USER_HOST_VIEWPORT_CHANGE_INTERNAL;
+ 
+-pub(crate) struct NoopWindowManager {}
++const WINDOW_STYLE: u32 = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
++const CASCADE_ORIGIN: i32 = 80;
++const CASCADE_STEP: i32 = 48;
+ 
+-impl NoopWindowManager {
+-    /// If initialized in fullscreen mode, we would use 16:9 aspect ratio when switching to windowed
+-    /// mode. Note that the caller should call `set_initial_window_pos()` after window messages can
+-    /// be routed to `WindowManager`.
++/// Shows each guest display in its own resizable desktop window.
++pub(crate) struct AppWindowManager {
++    display_properties: DisplayProperties,
++}
++
++impl AppWindowManager {
++    /// Note that the caller should call `set_initial_window_pos()` after window messages can be
++    /// routed to `WindowManager`.
+     pub fn new(
+         _window: &GuiWindow,
+-        _display_properties: &DisplayProperties,
++        display_properties: &DisplayProperties,
+         _initial_host_viewport_size: Size,
+         _gpu_main_display_tube: Option<Rc<Tube>>,
+     ) -> Result<Self> {
+-        Ok(Self {})
++        Ok(Self {
++            display_properties: display_properties.clone(),
++        })
+     }
+ 
+     /// This should be called only after window messages can be routed to `WindowManager`, since we
+     /// rely on them to properly set the host viewport size after resizing the window.
+-    pub fn set_initial_window_pos(&mut self, _window: &GuiWindow) -> Result<()> {
+-        Ok(())
++    pub fn set_initial_window_pos(&mut self, window: &GuiWindow) -> Result<()> {
++        if self.display_properties.start_hidden {
++            return Ok(());
++        }
++        window
++            .set_attribute(GWL_STYLE, WINDOW_STYLE as isize)
++            .context("When styling the window")?;
++        let offset = CASCADE_ORIGIN + CASCADE_STEP * window.scanout_id() as i32;
++        let client_rect = Rect::new(
++            point2(offset, offset),
++            size2(
++                self.display_properties.window_width as i32,
++                self.display_properties.window_height as i32,
++            ),
++        );
++        let window_rect = window.get_adjusted_window_rect(&client_rect, WINDOW_STYLE, 0)?;
++        window.set_pos(
++            &window_rect,
++            SWP_FRAMECHANGED | SWP_NOZORDER | SWP_SHOWWINDOW,
++        )
+     }
+ 
+     pub fn handle_display_change(&mut self, _window: &GuiWindow) {}
+ 
+-    pub fn handle_window_pos_message(&mut self, _window: &GuiWindow, _message: &WindowPosMessage) {}
++    pub fn handle_window_pos_message(&mut self, window: &GuiWindow, message: &WindowPosMessage) {
++        if let WindowPosMessage::WindowSizeChanged { w_param, l_param } = message {
++            if *w_param == SIZE_MINIMIZED {
++                return;
++            }
++            if let Err(e) =
++                window.post_message(WM_USER_HOST_VIEWPORT_CHANGE_INTERNAL, 0, *l_param)
++            {
++                error!("Failed to post the new viewport size: {:?}", e);
++            }
++        }
++    }
+ }
