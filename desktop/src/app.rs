@@ -45,7 +45,7 @@ impl App {
 }
 
 /// The name comes from Android and becomes a file name, so nothing else is accepted.
-fn is_package_name(name: &str) -> bool {
+pub fn is_package_name(name: &str) -> bool {
     name.contains('.')
         && name.split('.').all(|part| {
             part.starts_with(|c: char| c.is_ascii_alphabetic())

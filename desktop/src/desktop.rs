@@ -7,8 +7,12 @@ use std::cell::Cell;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::time::Duration;
+use std::time::Instant;
 
 use anyhow::Context;
 use anyhow::Result;
@@ -28,6 +32,7 @@ use windows::Win32::Graphics::Gdi::GetMonitorInfoW;
 use windows::Win32::Graphics::Gdi::MONITOR_DEFAULTTONEAREST;
 use windows::Win32::Graphics::Gdi::MONITORINFO;
 use windows::Win32::Graphics::Gdi::MonitorFromPoint;
+use windows::Win32::Graphics::Gdi::ValidateRect;
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_RelaunchCommand;
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_RelaunchDisplayNameResource;
@@ -53,7 +58,11 @@ use crate::keyboard::layout_of;
 use crate::placement::Placement;
 use crate::placement::Placements;
 use crate::preferences::uses_dark_theme;
+use crate::shell;
+use crate::shell::app_id;
+use crate::shell::set_property;
 use crate::text::Text;
+use crate::waiting::Painter;
 
 // Sent by the engine with the display in `wParam`, see `AppWindowManager` in its sources.
 const WM_WINDOW_READY: u32 = WM_APP;
@@ -70,6 +79,9 @@ const WM_PREFERENCES_CHANGED: u32 = WM_APP + 17;
 /// What Windows calls the theme and the regional settings when they change.
 const FOLLOWED_SETTINGS: [&str; 2] = ["ImmersiveColorSet", "intl"];
 const CLASS_NAME: PCWSTR = w!("VertolisDesktop");
+const WAITING_CLASS_NAME: PCWSTR = w!("VertolisWaiting");
+const ANIMATION_TIMER: usize = 1;
+const ANIMATION_INTERVAL_MS: u32 = 16;
 const APP_WINDOW_STYLE: WINDOW_STYLE = WS_OVERLAPPEDWINDOW;
 /// Closes before the engine when the session ends. Other programs use 0x280.
 const SHUTDOWN_LEVEL: u32 = 0x300;
@@ -141,6 +153,25 @@ pub enum Event {
     SessionEnding,
 }
 
+/// Shows the window of an app until the app takes its place.
+pub struct Waiting {
+    owner: isize,
+    commands: mpsc::Sender<Command>,
+    is_open: Arc<AtomicBool>,
+}
+
+impl Waiting {
+    pub fn is_open(&self) -> bool {
+        self.is_open.load(Ordering::Relaxed)
+    }
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        send_command(self.owner, &self.commands, Command::StopWaiting);
+    }
+}
+
 /// What a window shows of its app.
 pub struct Presentation {
     pub package: String,
@@ -152,6 +183,8 @@ pub struct Presentation {
 enum Command {
     Show(u32, Presentation, oneshot::Sender<Area>),
     Hide(u32),
+    Wait(Presentation, Arc<AtomicBool>),
+    StopWaiting,
     Forget,
 }
 
@@ -167,19 +200,22 @@ impl Desktop {
         let (commands, command_receiver) = mpsc::channel();
         let (ready_to_end, end_receiver) = mpsc::channel();
         let (events, event_receiver) = unbounded_channel();
-        let thread = WindowThread {
-            events,
-            commands: command_receiver,
-            ready_to_end: end_receiver,
-            half_character: Cell::new(None),
-            windows: RefCell::new(Windows {
-                placements,
-                displays: HashMap::new(),
-            }),
-        };
         std::thread::Builder::new()
             .name("desktop".into())
-            .spawn(move || thread.run(&started_sender))?;
+            .spawn(move || {
+                let thread = WindowThread {
+                    events,
+                    commands: command_receiver,
+                    ready_to_end: end_receiver,
+                    half_character: Cell::new(None),
+                    windows: RefCell::new(Windows {
+                        placements,
+                        displays: HashMap::new(),
+                        waiting: None,
+                    }),
+                };
+                thread.run(&started_sender);
+            })?;
         let owner = started.recv().context("the window thread stopped")??;
         Ok((
             Self {
@@ -217,12 +253,26 @@ impl Desktop {
         let _ = self.ready_to_end.send(());
     }
 
-    fn send(&self, command: Command) {
-        // The thread lives as long as the program, so both calls can only fail while it exits.
-        let _ = self.commands.send(command);
-        // SAFETY: no pointer is passed.
-        let _ = unsafe { PostMessageW(Some(window(self.owner)), WM_COMMANDS, WPARAM(0), LPARAM(0)) };
+    pub fn wait(&self, app: Presentation) -> Waiting {
+        let is_open = Arc::new(AtomicBool::new(true));
+        self.send(Command::Wait(app, is_open.clone()));
+        Waiting {
+            owner: self.owner,
+            commands: self.commands.clone(),
+            is_open,
+        }
     }
+
+    fn send(&self, command: Command) {
+        send_command(self.owner, &self.commands, command);
+    }
+}
+
+fn send_command(owner: isize, commands: &mpsc::Sender<Command>, command: Command) {
+    // The thread lives as long as the program, so both calls can only fail while it exits.
+    let _ = commands.send(command);
+    // SAFETY: no pointer is passed.
+    let _ = unsafe { PostMessageW(Some(window(owner)), WM_COMMANDS, WPARAM(0), LPARAM(0)) };
 }
 
 fn android_density(windows_dpi: u32) -> u32 {
@@ -249,6 +299,8 @@ struct WindowThread {
 
 impl WindowThread {
     fn run(self, started: &mpsc::Sender<Result<isize>>) {
+        // The pictures of the waiting window need it. Without it there is only no picture.
+        let _ = shell::initialize();
         // The window procedure needs it until the program ends.
         THREAD.set(Some(Box::leak(Box::new(self))));
         let _ = started.send(create_owner().context("cannot create the owner window"));
@@ -372,7 +424,13 @@ fn create_owner() -> Result<isize> {
             lpszClassName: CLASS_NAME,
             ..Default::default()
         };
-        if RegisterClassW(&class) == 0 {
+        let waiting_class = WNDCLASSW {
+            lpfnWndProc: Some(waiting_procedure),
+            hCursor: LoadCursorW(None, IDC_ARROW)?,
+            lpszClassName: WAITING_CLASS_NAME,
+            ..class
+        };
+        if RegisterClassW(&class) == 0 || RegisterClassW(&waiting_class) == 0 {
             return Err(windows::core::Error::from_win32().into());
         }
         // Windows tells only top level windows about the theme and the end of the session.
@@ -414,6 +472,16 @@ struct DisplayWindow {
 struct Windows {
     placements: Placements,
     displays: HashMap<u32, DisplayWindow>,
+    waiting: Option<WaitingWindow>,
+}
+
+/// The window that an app will have, before Android can draw in it.
+struct WaitingWindow {
+    handle: isize,
+    package: String,
+    painter: Option<Painter>,
+    since: Instant,
+    is_open: Arc<AtomicBool>,
 }
 
 impl Windows {
@@ -437,6 +505,12 @@ impl Windows {
                 }
             }
             Command::Hide(display) => self.hide(display),
+            Command::Wait(app, is_open) => {
+                self.stop_waiting();
+                // Without this window the app only opens later, with nothing to see until then.
+                self.waiting = WaitingWindow::open(&app, is_open, self.placements.get(&app.package)).ok();
+            }
+            Command::StopWaiting => self.stop_waiting(),
             Command::Forget => {
                 for display in self.displays.keys().copied().collect::<Vec<_>>() {
                     self.hide(display);
@@ -446,6 +520,19 @@ impl Windows {
         }
     }
 
+    /// Leaves the place of the window to the app.
+    fn stop_waiting(&mut self) {
+        let Some(waiting) = self.waiting.take() else {
+            return;
+        };
+        let handle = window(waiting.handle);
+        if let Some(placement) = current_placement(handle) {
+            let _ = self.placements.set(&waiting.package, placement);
+        }
+        // SAFETY: the window belongs to this thread.
+        let _ = unsafe { DestroyWindow(handle) };
+    }
+
     fn show(&mut self, display: u32, app: Presentation) -> Option<HWND> {
         let Some(handle) = self.handle(display) else {
             self.displays.entry(display).or_default().app = Some(app);
@@ -453,6 +540,13 @@ impl Windows {
         };
         // SAFETY: trivially safe
         let visible = unsafe { IsWindowVisible(handle) }.as_bool();
+        let waiting = self
+            .waiting
+            .as_ref()
+            .filter(|waiting| waiting.package == app.package);
+        if let Some(placement) = waiting.and_then(|waiting| current_placement(window(waiting.handle))) {
+            let _ = self.placements.set(&app.package, placement);
+        }
         let previous = self.displays.get(&display).and_then(|entry| entry.app.as_ref());
         let same_app = visible && previous.is_some_and(|previous| previous.package == app.package);
         if visible && !same_app {
@@ -518,8 +612,85 @@ impl Windows {
         self.displays
             .values()
             .filter_map(|entry| entry.handle)
+            .chain(self.waiting.as_ref().map(|waiting| waiting.handle))
             .for_each(|handle| set_theme(window(handle)));
     }
+}
+
+impl WaitingWindow {
+    fn open(app: &Presentation, is_open: Arc<AtomicBool>, placement: Option<Placement>) -> Result<Self> {
+        // SAFETY: the class was registered before the first command, and the strings are static.
+        let handle = unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                WAITING_CLASS_NAME,
+                PCWSTR::null(),
+                APP_WINDOW_STYLE,
+                0,
+                0,
+                0,
+                0,
+                None,
+                None,
+                Some(GetModuleHandleW(None)?.into()),
+                None,
+            )?
+        };
+        set_title(handle, &app.label);
+        set_identity(handle, app);
+        set_theme(handle);
+        // They live as long as the program at worst, there are few of them.
+        set_icons(handle, app);
+        match placement {
+            Some(placement) => restore(handle, placement),
+            None => place(handle, app.portrait),
+        }
+        // SAFETY: the window belongs to this thread.
+        unsafe {
+            SetTimer(Some(handle), ANIMATION_TIMER, ANIMATION_INTERVAL_MS, None);
+            let _ = SetForegroundWindow(handle);
+        }
+        Ok(Self {
+            handle: handle.0 as isize,
+            package: app.package.clone(),
+            painter: Painter::new(handle, &app.icon).ok(),
+            since: Instant::now(),
+            is_open,
+        })
+    }
+}
+
+extern "system" fn waiting_procedure(handle: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    let with_waiting = |action: &dyn Fn(&WaitingWindow)| {
+        THREAD.with_borrow(|thread| {
+            // Borrowed when the window changes while a command is carried out, which paints it later.
+            if let Some(windows) = thread.and_then(|thread| thread.windows.try_borrow().ok())
+                && let Some(waiting) = &windows.waiting
+            {
+                action(waiting);
+            }
+        });
+    };
+    match message {
+        WM_PAINT | WM_TIMER => {
+            with_waiting(&|waiting| {
+                if let Some(painter) = &waiting.painter {
+                    let _ = painter.paint(waiting.since.elapsed().as_secs_f32());
+                }
+            });
+            // SAFETY: the window belongs to this thread.
+            let _ = unsafe { ValidateRect(Some(handle), None) };
+        }
+        WM_ERASEBKGND => return LRESULT(1),
+        WM_CLOSE => {
+            with_waiting(&|waiting| waiting.is_open.store(false, Ordering::Relaxed));
+            // SAFETY: trivially safe
+            let _ = unsafe { ShowWindow(handle, SW_HIDE) };
+        }
+        // SAFETY: these are the arguments that Windows passed.
+        _ => return unsafe { DefWindowProcW(handle, message, wparam, lparam) },
+    }
+    LRESULT(0)
 }
 
 fn set_title(handle: HWND, title: &str) {
@@ -564,10 +735,10 @@ fn set_identity(handle: HWND, app: &Presentation) {
                     app.icon.display().to_string(),
                 ),
                 // Read last by the taskbar, which then looks at the others.
-                (&PKEY_AppUserModel_ID, format!("Vertolis.{}", app.package)),
+                (&PKEY_AppUserModel_ID, app_id(&app.package)),
             ];
             for (key, value) in values {
-                properties.SetValue(key, &value.as_str().into())?;
+                set_property(&properties, key, &value)?;
             }
         }
         Ok(())

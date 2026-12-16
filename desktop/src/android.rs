@@ -21,10 +21,13 @@ use crate::session::Session;
 use crate::settings::Settings;
 
 const START_TIMEOUT: Duration = Duration::from_secs(300);
+/// Android starts the agent again by itself if it stops.
+const RECONNECTION_TIMEOUT: Duration = Duration::from_secs(20);
 const STOP_TIMEOUT: Duration = Duration::from_secs(30);
 
 struct Running {
     engine: Engine,
+    host_id: String,
     agent: Agent,
     last_used: Instant,
 }
@@ -35,7 +38,12 @@ pub struct Android {
     user: User,
     session: Rc<Session>,
     running: Option<Running>,
+    /// Shared with each task in progress, so that Android does not stop during one.
+    work: Rc<()>,
 }
+
+/// Keeps Android running while it exists.
+pub struct Work(#[expect(dead_code)] Rc<()>);
 
 impl Android {
     pub fn new(user: User, session: Rc<Session>) -> Result<Self> {
@@ -44,16 +52,31 @@ impl Android {
             user,
             session,
             running: None,
+            work: Rc::default(),
         })
+    }
+
+    /// Starts Android if needed, for a task that does not prevent others.
+    pub async fn work(&mut self) -> Result<(Agent, Work)> {
+        let agent = self.started().await?.agent.clone();
+        Ok((agent, Work(self.work.clone())))
     }
 
     pub async fn handle(&mut self, request: Request) -> Result<Value> {
         match request {
             Request::Launch { package } => {
+                let waiting = match self.is_running() {
+                    true => None,
+                    false => self.session.wait_for(&package).await,
+                };
                 self.started().await?;
-                self.session.launch(&package).await?;
+                // Closing the window while it waits gives the app up.
+                if waiting.as_ref().is_none_or(|waiting| waiting.is_open()) {
+                    self.session.launch(&package).await?;
+                }
                 Ok(Value::Null)
             }
+            Request::Install { .. } | Request::Uninstall { .. } => bail!("this request needs a conversation"),
             Request::Apps => self.started().await?.agent.apps().await,
             Request::Status => Ok(json!({"running": self.is_running()})),
             Request::Stop => {
@@ -76,7 +99,10 @@ impl Android {
     }
 
     async fn started(&mut self) -> Result<&mut Running> {
-        if !self.is_running() {
+        if self.is_running() {
+            self.mend().await;
+        }
+        if self.running.is_none() {
             self.running = Some(self.start().await?);
         }
         let Some(running) = &mut self.running else {
@@ -84,6 +110,39 @@ impl Android {
         };
         running.last_used = Instant::now();
         Ok(running)
+    }
+
+    /// Follows the agent again if it stopped by itself. If it does not come back, the engine is ended.
+    async fn mend(&mut self) {
+        let Some(running) = self.running.take_if(|running| !running.agent.is_connected()) else {
+            return;
+        };
+        let Running {
+            engine,
+            host_id,
+            agent,
+            last_used,
+        } = running;
+        // Windows accepts the new connection once the old one is closed.
+        drop(agent);
+        self.session.disconnect();
+        match self.reconnect(&host_id).await {
+            Ok(agent) => {
+                self.running = Some(Running {
+                    engine,
+                    host_id,
+                    agent,
+                    last_used,
+                });
+            }
+            Err(_) => self.session.end(),
+        }
+    }
+
+    async fn reconnect(&self, host_id: &str) -> Result<Agent> {
+        let (agent, news) = timeout(RECONNECTION_TIMEOUT, AgentListener::new(host_id)?.accept()).await??;
+        self.session.follow(agent.clone(), news).await?;
+        Ok(agent)
     }
 
     async fn start(&self) -> Result<Running> {
@@ -110,6 +169,7 @@ impl Android {
         self.session.follow(agent.clone(), contents).await?;
         Ok(Running {
             engine,
+            host_id,
             agent,
             last_used: Instant::now(),
         })
@@ -132,18 +192,20 @@ impl Android {
         Ok(())
     }
 
-    /// Called at regular intervals to give the memory back once every app has been closed a while.
-    pub async fn stop_if_idle(&mut self) -> Result<()> {
-        let Some(idle_timeout) = Settings::load(&self.user.settings)?.idle_timeout() else {
-            return Ok(());
-        };
+    /// Called at regular intervals to mend the connection, and to give the memory back once every app has
+    /// been closed a while.
+    pub async fn look_after(&mut self) -> Result<()> {
         if !self.is_running() {
             return Ok(());
         }
+        self.mend().await;
+        let Some(idle_timeout) = Settings::load(&self.user.settings)?.idle_timeout() else {
+            return Ok(());
+        };
         let Some(running) = &mut self.running else {
             return Ok(());
         };
-        if self.session.has_windows() {
+        if self.session.has_windows() || Rc::strong_count(&self.work) > 1 {
             running.last_used = Instant::now();
         } else if running.last_used.elapsed() >= idle_timeout {
             self.stop().await?;

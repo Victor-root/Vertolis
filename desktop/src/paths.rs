@@ -27,6 +27,16 @@ impl Installed {
     }
 }
 
+/// The program that installs and removes apps with a window.
+pub fn setup_program() -> Result<PathBuf> {
+    let program = std::env::current_exe()?;
+    Ok(program
+        .parent()
+        .context("the program has no directory")?
+        .join("setup")
+        .join("VertolisSetup.exe"))
+}
+
 /// Files that belong to the user.
 pub struct User {
     pub settings: PathBuf,
@@ -34,6 +44,7 @@ pub struct User {
     pub engine_log: PathBuf,
     pub windows: PathBuf,
     pub icons: PathBuf,
+    pub library: PathBuf,
 }
 
 impl User {
@@ -47,6 +58,7 @@ impl User {
             engine_log: root.join("engine.log"),
             windows: root.join("windows.json"),
             icons: root.join("icons"),
+            library: root.join("library.json"),
         })
     }
 }

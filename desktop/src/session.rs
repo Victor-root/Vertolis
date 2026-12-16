@@ -16,6 +16,7 @@ use tokio::task::spawn_local;
 use tokio::time::timeout;
 
 use crate::agent::Agent;
+use crate::agent::News;
 use crate::agent::WindowContent;
 use crate::android::Android;
 use crate::app::App;
@@ -23,7 +24,9 @@ use crate::desktop::Area;
 use crate::desktop::Desktop;
 use crate::desktop::Event;
 use crate::desktop::Presentation;
+use crate::desktop::Waiting;
 use crate::keyboard::Keymap;
+use crate::library::Library;
 use crate::preferences::Preferences;
 
 const MAIN_DISPLAY: u32 = 0;
@@ -32,6 +35,7 @@ const OPENING_TIMEOUT: Duration = Duration::from_secs(30);
 pub struct Session {
     desktop: Desktop,
     icons: PathBuf,
+    library: Mutex<Library>,
     state: RefCell<State>,
     /// Known as soon as the engine has a window, long before Android runs.
     keyboard: Cell<Option<isize>>,
@@ -53,10 +57,11 @@ struct Display {
 }
 
 impl Session {
-    pub fn new(desktop: Desktop, icons: PathBuf) -> Self {
+    pub fn new(desktop: Desktop, icons: PathBuf, library: Library) -> Self {
         Self {
             desktop,
             icons,
+            library: Mutex::new(library),
             state: RefCell::default(),
             keyboard: Cell::default(),
             changed: watch::Sender::default(),
@@ -75,30 +80,61 @@ impl Session {
             .any(|known| known.task.is_some())
     }
 
-    /// Prepares an Android that has just started and shows its apps from now on.
-    pub async fn follow(
-        self: &Rc<Self>,
-        agent: Agent,
-        mut contents: UnboundedReceiver<WindowContent>,
-    ) -> Result<()> {
+    /// Prepares an agent that has just started and shows its apps from now on.
+    pub async fn follow(self: &Rc<Self>, agent: Agent, mut news: UnboundedReceiver<News>) -> Result<()> {
         agent.configure(&Preferences::current()).await?;
         if let Some(layout) = self.keyboard.get() {
             agent.use_keyboard(&Keymap::of(layout)).await?;
         }
-        self.state.borrow_mut().agent = Some(agent);
+        let areas = {
+            let mut state = self.state.borrow_mut();
+            state.agent = Some(agent.clone());
+            let areas = state
+                .displays
+                .iter()
+                .filter_map(|(id, known)| Some((*id, known.area?)));
+            areas.collect::<Vec<_>>()
+        };
+        for (display, area) in areas {
+            agent.resize(display, area).await?;
+        }
+        let session = self.clone();
+        let (apps, mut lists) = watch::channel(Vec::new());
+        spawn_local(async move {
+            while let Some(news) = news.recv().await {
+                match news {
+                    News::Window(content) => session.update(content).await,
+                    News::Apps(list) => drop(apps.send_replace(list)),
+                }
+            }
+        });
+        // On its own, so that the windows never wait for the shortcuts.
         let session = self.clone();
         spawn_local(async move {
-            while let Some(content) = contents.recv().await {
-                session.update(content).await;
+            while lists.changed().await.is_ok() {
+                let list = lists.borrow_and_update().clone();
+                // The next change tries again.
+                let _ = session.library.lock().await.sync(&list, &agent).await;
             }
         });
         Ok(())
+    }
+
+    /// Forgets an agent that stopped by itself, its windows stay for the next one.
+    pub fn disconnect(&self) {
+        self.state.borrow_mut().agent = None;
     }
 
     /// Takes the windows away, Android is about to stop or has stopped.
     pub fn end(&self) {
         self.state.take();
         self.desktop.forget();
+    }
+
+    /// Shows the window of an app that Android must start for, if the app is known.
+    pub async fn wait_for(&self, package: &str) -> Option<Waiting> {
+        let app = self.library.lock().await.presentation(package)?;
+        Some(self.desktop.wait(app))
     }
 
     /// Opens the window of an app, then the app, which so has the right size from the start.

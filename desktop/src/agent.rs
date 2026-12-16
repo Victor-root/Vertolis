@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -11,6 +12,9 @@ use serde::Deserialize;
 use serde::Serialize;
 use serde_json::Value;
 use serde_json::json;
+use tokio::fs::File;
+use tokio::io::AsyncReadExt;
+use tokio::io::AsyncWriteExt;
 use tokio::io::ReadHalf;
 use tokio::io::WriteHalf;
 use tokio::io::split;
@@ -21,6 +25,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::mpsc::unbounded_channel;
 use tokio::sync::oneshot;
+use tokio::sync::watch;
 use tokio::task::spawn_local;
 use tokio::time::timeout;
 
@@ -28,12 +33,17 @@ use crate::app::App;
 use crate::desktop::Area;
 use crate::desktop::Pointer;
 use crate::keyboard::Keymap;
+use crate::library::InstalledApp;
 use crate::message;
 use crate::preferences::Preferences;
 
 const PROTOCOL: u32 = 1;
 const PORT: u32 = 7000;
+const LAST_PORT: u32 = 7999;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// For what depends on the size of an app.
+const WORK_TIMEOUT: Duration = Duration::from_secs(3600);
+const TRANSFER_BUFFER: usize = 1 << 20;
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -47,6 +57,17 @@ enum Incoming {
         error: Option<String>,
     },
     Window(WindowContent),
+    Apps {
+        apps: Vec<InstalledApp>,
+    },
+}
+
+/// What Android tells without being asked.
+#[derive(Debug)]
+pub enum News {
+    Window(WindowContent),
+    /// All the apps of the user, after each change.
+    Apps(Vec<InstalledApp>),
 }
 
 /// The app in front on a display, if any.
@@ -57,40 +78,41 @@ pub struct WindowContent {
     pub task: Option<u32>,
 }
 
-/// Waits for Android. The engine turns a vsock connection to the host into this named pipe.
-pub struct AgentListener(NamedPipeServer);
+/// Waits for Android.
+pub struct AgentListener {
+    pipe: NamedPipeServer,
+    host_id: String,
+}
 
 impl AgentListener {
     pub fn new(host_id: &str) -> Result<Self> {
-        let name = format!(r"\\.\pipe\{host_id}\vsock-{PORT}");
-        Ok(Self(
-            ServerOptions::new()
-                .first_pipe_instance(true)
-                .reject_remote_clients(true)
-                .max_instances(1)
-                .create(name)?,
-        ))
+        Ok(Self {
+            pipe: listen(host_id, PORT)?,
+            host_id: host_id.into(),
+        })
     }
 
-    /// Returns the agent and what it tells about its windows, until Android stops.
-    pub async fn accept(self) -> Result<(Agent, UnboundedReceiver<WindowContent>)> {
-        let mut pipe = self.0;
+    /// Returns the agent and its news, until Android stops.
+    pub async fn accept(self) -> Result<(Agent, UnboundedReceiver<News>)> {
+        let mut pipe = self.pipe;
         pipe.connect().await?;
         match message::read(&mut pipe).await? {
             Incoming::Hello { protocol: PROTOCOL } => {}
             Incoming::Hello { protocol } => bail!("Android speaks protocol {protocol}, expected {PROTOCOL}"),
-            Incoming::Response { .. } | Incoming::Window(_) => bail!("Android did not introduce itself"),
+            _ => bail!("Android did not introduce itself"),
         }
         let (reader, writer) = split(pipe);
         let pending = Pending::default();
-        let (windows, window_receiver) = unbounded_channel();
-        spawn_local(receive(reader, pending.clone(), windows));
+        let (news, news_receiver) = unbounded_channel();
+        spawn_local(receive(reader, pending.clone(), news));
         Ok((
             Agent {
                 writer: Rc::new(Mutex::new(writer)),
                 pending,
+                host_id: self.host_id.into(),
+                last_port: Rc::new(Cell::new(PORT)),
             },
-            window_receiver,
+            news_receiver,
         ))
     }
 }
@@ -101,14 +123,11 @@ struct Pending(Rc<RefCell<PendingRequests>>);
 #[derive(Default)]
 struct PendingRequests {
     last_id: u64,
+    disconnected: bool,
     senders: HashMap<u64, oneshot::Sender<Result<Value>>>,
 }
 
-async fn receive(
-    mut reader: ReadHalf<NamedPipeServer>,
-    pending: Pending,
-    windows: UnboundedSender<WindowContent>,
-) {
+async fn receive(mut reader: ReadHalf<NamedPipeServer>, pending: Pending, news: UnboundedSender<News>) {
     while let Ok(incoming) = message::read(&mut reader).await {
         match incoming {
             Incoming::Response { id, result, error } => {
@@ -121,12 +140,17 @@ async fn receive(
                 }
             }
             Incoming::Window(content) => {
-                let _ = windows.send(content);
+                let _ = news.send(News::Window(content));
+            }
+            Incoming::Apps { apps } => {
+                let _ = news.send(News::Apps(apps));
             }
             Incoming::Hello { .. } => break,
         }
     }
-    pending.0.borrow_mut().senders.clear();
+    let mut pending = pending.0.borrow_mut();
+    pending.disconnected = true;
+    pending.senders.clear();
 }
 
 /// The Vertolis app inside Android.
@@ -134,9 +158,15 @@ async fn receive(
 pub struct Agent {
     writer: Rc<Mutex<WriteHalf<NamedPipeServer>>>,
     pending: Pending,
+    host_id: Rc<str>,
+    last_port: Rc<Cell<u32>>,
 }
 
 impl Agent {
+    pub fn is_connected(&self) -> bool {
+        !self.pending.0.borrow().disconnected
+    }
+
     /// Fails if the app cannot be opened.
     pub async fn describe(&self, package: &str) -> Result<App> {
         let app = self
@@ -164,7 +194,7 @@ impl Agent {
 
     /// Types text in the app that has the keyboard.
     pub async fn type_text(&self, text: &str) -> Result<()> {
-        self.order(json!({"type": "type", "text": text})).await
+        self.tell(json!({"type": "type", "text": text})).await
     }
 
     pub async fn resize(&self, display: u32, area: Area) -> Result<()> {
@@ -185,7 +215,7 @@ impl Agent {
     pub async fn move_pointer(&self, pointer: Pointer) -> Result<()> {
         let mut request = at(pointer, "pointer");
         request["inside"] = pointer.inside.into();
-        self.order(request).await
+        self.tell(request).await
     }
 
     /// Movements are in steps of the wheel.
@@ -193,18 +223,83 @@ impl Agent {
         let mut request = at(pointer, "scroll");
         request["horizontal"] = horizontal.into();
         request["vertical"] = vertical.into();
-        self.order(request).await
+        self.tell(request).await
+    }
+
+    /// Sends a file on a connection of its own and returns what Android found in it. The file then has an
+    /// `id` there, until it is discarded.
+    pub async fn receive(&self, mut file: File, progress: watch::Sender<f64>) -> Result<Value> {
+        let size = file.metadata().await?.len();
+        let port = self.next_port();
+        let mut pipe = listen(&self.host_id, port)?;
+        let request = json!({"type": "receive", "port": port, "size": size});
+        let transfer = async {
+            pipe.connect().await?;
+            let mut buffer = vec![0; TRANSFER_BUFFER];
+            let mut sent = 0;
+            loop {
+                let count = file.read(&mut buffer).await?;
+                if count == 0 {
+                    break;
+                }
+                pipe.write_all(&buffer[..count]).await?;
+                sent += count as u64;
+                progress.send_replace(sent as f64 / size as f64);
+            }
+            // The pipe stays open until the answer comes, for what Android has not read yet.
+            std::future::pending::<Result<Value>>().await
+        };
+        tokio::select! {
+            result = transfer => result,
+            answer = self.request_within(WORK_TIMEOUT, request) => answer,
+        }
+    }
+
+    pub async fn install(&self, file: &str) -> Result<()> {
+        self.request_within(WORK_TIMEOUT, json!({"type": "install", "file": file}))
+            .await
+            .map(drop)
+    }
+
+    pub async fn discard(&self, file: &str) -> Result<()> {
+        self.order(json!({"type": "discard", "file": file})).await
+    }
+
+    pub async fn uninstall(&self, package: &str) -> Result<()> {
+        self.request_within(WORK_TIMEOUT, json!({"type": "uninstall", "package": package}))
+            .await
+            .map(drop)
     }
 
     pub async fn shutdown(&self) -> Result<()> {
         self.order(json!({"type": "shutdown"})).await
     }
 
+    /// Without an `id` Android does not answer, so that what the user does never waits.
+    async fn tell(&self, message: Value) -> Result<()> {
+        timeout(REQUEST_TIMEOUT, async {
+            message::write(&mut *self.writer.lock().await, &message).await
+        })
+        .await
+        .context("Android does not answer")?
+    }
+
     async fn order(&self, request: Value) -> Result<()> {
         self.request(request).await.map(drop)
     }
 
-    async fn request(&self, mut request: Value) -> Result<Value> {
+    /// Each transfer has its own port, as Windows could still hold the pipe of the previous one.
+    fn next_port(&self) -> u32 {
+        let port = self.last_port.get() % LAST_PORT + 1;
+        self.last_port.set(port.max(PORT + 1));
+        self.last_port.get()
+    }
+
+    async fn request(&self, request: Value) -> Result<Value> {
+        self.request_within(REQUEST_TIMEOUT, request).await
+    }
+
+    async fn request_within(&self, limit: Duration, mut request: Value) -> Result<Value> {
         let (sender, receiver) = oneshot::channel();
         {
             let mut pending = self.pending.0.borrow_mut();
@@ -213,7 +308,7 @@ impl Agent {
             let id = pending.last_id;
             pending.senders.insert(id, sender);
         }
-        timeout(REQUEST_TIMEOUT, async {
+        timeout(limit, async {
             message::write(&mut *self.writer.lock().await, &request).await?;
             receiver.await.context("Android closed the connection")?
         })
@@ -236,4 +331,13 @@ fn with_type(kind: &str, content: &impl Serialize) -> Result<Value> {
     let mut request = serde_json::to_value(content)?;
     request["type"] = kind.into();
     Ok(request)
+}
+
+/// The engine turns the connections that Android opens to a port into this named pipe.
+fn listen(host_id: &str, port: u32) -> Result<NamedPipeServer> {
+    Ok(ServerOptions::new()
+        .first_pipe_instance(true)
+        .reject_remote_clients(true)
+        .max_instances(1)
+        .create(format!(r"\\.\pipe\{host_id}\vsock-{port}"))?)
 }

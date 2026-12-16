@@ -1,6 +1,7 @@
 //! JSON messages with a length prefix, shared by the agent and the command line connections.
 
 use std::io;
+use std::path::PathBuf;
 
 use anyhow::Result;
 use anyhow::bail;
@@ -14,11 +15,20 @@ use tokio::io::AsyncWriteExt;
 
 const MAX_MESSAGE: usize = 1 << 20;
 
-/// What the command line asks the background program to do.
+/// What the other programs of Vertolis ask the background program to do.
 #[derive(Debug, Deserialize, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Request {
-    Launch { package: String },
+    Launch {
+        package: String,
+    },
+    /// Answered by several replies, see `Reply`.
+    Install {
+        path: PathBuf,
+    },
+    Uninstall {
+        package: String,
+    },
     Apps,
     Status,
     Stop,
@@ -27,8 +37,20 @@ pub enum Request {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Reply {
+    /// The part of the file that Android has received, from 0 to 1.
+    Progress(f64),
+    /// What the file contains. The client answers with a `Decision`.
+    Package(serde_json::Value),
+    /// The last reply to a request that succeeded.
     Result(serde_json::Value),
     Error(String),
+}
+
+#[derive(Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Decision {
+    Install,
+    Cancel,
 }
 
 pub async fn write<T: Serialize>(stream: &mut (impl AsyncWrite + Unpin), message: &T) -> Result<()> {

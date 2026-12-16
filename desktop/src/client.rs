@@ -1,6 +1,7 @@
 use std::io;
 use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
+use std::path::Path;
 use std::process::Command;
 use std::process::Stdio;
 use std::time::Duration;
@@ -24,6 +25,7 @@ use windows::Win32::UI::WindowsAndMessaging::ASFW_ANY;
 use windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
 
 use crate::message;
+use crate::message::Decision;
 use crate::message::Reply;
 use crate::message::Request;
 
@@ -47,6 +49,28 @@ pub async fn send(request: &Request) -> Result<Value> {
     match message::read(&mut pipe).await? {
         Reply::Result(result) => Ok(result),
         Reply::Error(error) => bail!(error),
+        Reply::Progress(_) | Reply::Package(_) => bail!("unexpected reply"),
+    }
+}
+
+/// Installs an app without asking, unless Android would refuse it.
+pub async fn install(path: &Path) -> Result<()> {
+    let mut pipe = connect().await?;
+    message::write(&mut pipe, &Request::Install { path: path.into() }).await?;
+    loop {
+        match message::read(&mut pipe).await? {
+            Reply::Progress(_) => {}
+            Reply::Package(details) => {
+                if let Some(problem) = details["problem"].as_str() {
+                    message::write(&mut pipe, &Decision::Cancel).await?;
+                    bail!("this app cannot be installed: {problem}");
+                }
+                println!("{} {}", details["package"], details["version"]);
+                message::write(&mut pipe, &Decision::Install).await?;
+            }
+            Reply::Result(_) => return Ok(()),
+            Reply::Error(error) => bail!(error),
+        }
     }
 }
 

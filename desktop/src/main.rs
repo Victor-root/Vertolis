@@ -1,5 +1,7 @@
 //! Runs Android in the background and opens its apps on the Windows desktop.
 
+#![cfg_attr(not(test), windows_subsystem = "windows")]
+
 mod agent;
 mod android;
 mod app;
@@ -8,7 +10,9 @@ mod client;
 mod desktop;
 mod disk;
 mod engine;
+mod installer;
 mod keyboard;
+mod library;
 mod message;
 mod paths;
 mod placement;
@@ -16,16 +20,42 @@ mod preferences;
 mod screen;
 mod session;
 mod settings;
+mod shell;
 mod text;
+mod waiting;
+
+use std::os::windows::io::AsRawHandle;
+use std::process::ExitCode;
 
 use anyhow::Result;
 use anyhow::bail;
 use message::Request;
+use windows::Win32::System::Console::ATTACH_PARENT_PROCESS;
+use windows::Win32::System::Console::AttachConsole;
 
-const USAGE: &str = "usage: vertolis launch <package> | apps | status | stop";
+const USAGE: &str = "usage: vertolis launch <package> | install <file> | uninstall <package> | apps | status | stop | register";
 
 #[tokio::main(flavor = "current_thread")]
-async fn main() -> Result<()> {
+async fn main() -> ExitCode {
+    // Shortcuts must not open a console, and a program that has none can still use the one it was
+    // started from. Output that goes to a file or to another program must stay as it is.
+    let has_output = !std::io::stdout().as_raw_handle().is_null()
+        // SAFETY: trivially safe, it fails when there is none.
+        || unsafe { AttachConsole(ATTACH_PARENT_PROCESS) }.is_ok();
+    match run().await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            if has_output {
+                eprintln!("{e:#}");
+            } else {
+                shell::show_error(&format!("{e:#}"));
+            }
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run() -> Result<()> {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let request = match arguments
         .iter()
@@ -37,6 +67,11 @@ async fn main() -> Result<()> {
         ["launch", package] => Request::Launch {
             package: package.to_string(),
         },
+        ["install", file] => return client::install(&std::path::absolute(file)?).await,
+        ["uninstall", package] => Request::Uninstall {
+            package: package.to_string(),
+        },
+        ["register"] => return shell::register_file_types(),
         ["apps"] => Request::Apps,
         ["status"] => Request::Status,
         ["stop"] => Request::Stop,
