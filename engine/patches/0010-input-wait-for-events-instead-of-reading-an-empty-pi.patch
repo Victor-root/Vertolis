@@ -1,0 +1,90 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Victor-root <65600486+Victor-root@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 23:45:06 +0100
+Subject: [PATCH 10/10] input: wait for events instead of reading an empty pipe
+ all the time
+
+---
+ src/sys/windows.rs | 41 ++++++++++++++++++++++++++++++++++++++---
+ 1 file changed, 38 insertions(+), 3 deletions(-)
+
+diff --git a/src/sys/windows.rs b/src/sys/windows.rs
+index d3d9d34..066b27b 100644
+--- a/src/sys/windows.rs
++++ b/src/sys/windows.rs
+@@ -19,6 +19,7 @@ use std::arch::x86_64::__cpuid_count;
+ use std::collections::BTreeMap;
+ use std::fs::File;
+ use std::fs::OpenOptions;
++use std::io;
+ use std::io::stdin;
+ use std::iter;
+ use std::mem;
+@@ -326,6 +327,36 @@ fn create_vhost_user_snd_device(
+     })
+ }
+ 
++/// The events of an input device, as its worker needs them: on Windows the handle of a pipe is always
++/// ready, only its read notifier tells whether there is something to read.
++#[cfg(feature = "gpu")]
++struct InputEventPipe(StreamChannel);
++
++#[cfg(feature = "gpu")]
++impl AsRawDescriptor for InputEventPipe {
++    fn as_raw_descriptor(&self) -> RawDescriptor {
++        self.0.get_read_notifier().as_raw_descriptor()
++    }
++}
++
++#[cfg(feature = "gpu")]
++impl io::Read for InputEventPipe {
++    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
++        self.0.read(buf)
++    }
++}
++
++#[cfg(feature = "gpu")]
++impl io::Write for InputEventPipe {
++    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
++        self.0.write(buf)
++    }
++
++    fn flush(&mut self) -> io::Result<()> {
++        self.0.flush()
++    }
++}
++
+ #[cfg(feature = "gpu")]
+ fn create_multi_touch_device(
+     cfg: &Config,
+@@ -337,7 +368,7 @@ fn create_multi_touch_device(
+ ) -> DeviceResult {
+     let dev = virtio::input::new_multi_touch(
+         idx,
+-        event_pipe,
++        InputEventPipe(event_pipe),
+         width,
+         height,
+         name,
+@@ -352,7 +383,11 @@ fn create_multi_touch_device(
+ 
+ #[cfg(feature = "gpu")]
+ fn create_mouse_device(cfg: &Config, event_pipe: StreamChannel, idx: u32) -> DeviceResult {
+-    let dev = virtio::input::new_mouse(idx, event_pipe, virtio::base_features(cfg.protection_type))
++    let dev = virtio::input::new_mouse(
++        idx,
++        InputEventPipe(event_pipe),
++        virtio::base_features(cfg.protection_type),
++    )
+         .exit_context(Exit::InputDeviceNew, "failed to set up input device")?;
+     Ok(VirtioDeviceStub {
+         dev: Box::new(dev),
+@@ -668,7 +703,7 @@ fn create_virtio_input_event_devices(
+         .expect("at least one keyboard should be in GPU VMM config");
+     let dev = virtio::input::new_keyboard(
+         /* idx= */ 0,
+-        keyboard_pipe,
++        InputEventPipe(keyboard_pipe),
+         virtio::base_features(cfg.protection_type),
+     )
+     .exit_context(Exit::InputDeviceNew, "failed to set up input device")?;
