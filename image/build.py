@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Builds the Vertolis Android image from Google's prebuilt Android 17 virtual device.
 
-Needs root (to keep file owners), erofs-utils, debugfs, keytool and the Android SDK build tools.
+The result has a system disk, replaced by updates, and the partition table of the data disk, which
+the desktop program creates once on each computer.
+
+Needs root (to keep file owners), erofs-utils, debugfs and the Android SDK build tools.
 """
 
 import argparse
@@ -59,6 +62,12 @@ REMOVED_FROM_VENDOR = (
     "etc/vintf/manifest/android.hardware.sensors-multihal.xml",
     "etc/permissions/android.hardware.sensor.*.xml",
 )
+AGENT_APK = HERE.parent / "agent/build/outputs/apk/release/agent-release-unsigned.apk"
+# Apps signed with the platform key may open the vsock connection to the desktop program.
+AGENT_POLICY = (
+    "(allow platform_app self (vsock_socket (create connect read write getattr getopt setopt shutdown)))"
+)
+
 GPU_DRIVER = ("lib64/hw/vulkan.ranchu.so", "lib64/libzstd.so")
 # Every app loads the driver in its own process, SELinux allows that for this label only.
 GPU_DRIVER_LABEL = "u:object_r:same_process_hal_file:s0"
@@ -220,30 +229,36 @@ def extract_gpu_driver(archive, work):
     return files
 
 
+def sign(build_tools, unsigned, signed):
+    aligned = signed.with_suffix(".aligned")
+    run(build_tools / "zipalign", "-f", 4, unsigned, aligned)
+    run(build_tools / "apksigner", "sign", "--key", HERE / "signing/platform.pk8",
+        "--cert", HERE / "signing/platform.x509.pem", "--v4-signing-enabled", "false",
+        "--out", signed, aligned)
+    return signed
+
+
 def build_overlay(build_tools, framework, work):
-    """Compiles and signs the resource overlay, with a key that never leaves the cache."""
-    key = CACHE / "overlay.jks"
-    password = "vertolis-dev"
-    if not key.exists():
-        run("keytool", "-genkeypair", "-keystore", key, "-storepass", password, "-alias", "overlay",
-            "-keyalg", "RSA", "-validity", 9999, "-dname", "CN=Vertolis development")
-    compiled, linked, aligned, signed = (
-        work / name for name in ("overlay.zip", "linked.apk", "aligned.apk", "VertolisFramework.apk")
-    )
+    compiled, linked = work / "overlay.zip", work / "overlay.apk"
     run(build_tools / "aapt2", "compile", "--dir", HERE / "overlay/res", "-o", compiled)
     run(build_tools / "aapt2", "link", "-o", linked, "--manifest", HERE / "overlay/AndroidManifest.xml",
         "-I", framework, "--min-sdk-version", 37, "--target-sdk-version", 37,
         "--no-resource-deduping", compiled)
-    run(build_tools / "zipalign", "-f", 4, linked, aligned)
-    run(build_tools / "apksigner", "sign", "--ks", key, "--ks-pass", f"pass:{password}",
-        "--v4-signing-enabled", "false", "--out", signed, aligned)
-    return signed
+    return sign(build_tools, linked, work / "VertolisFramework.apk")
 
 
-def customize_vendor(partitions, gpu_driver, build_tools, work):
-    system, vendor = work / "system", work / "vendor"
+def repack(partitions, name, tree, contexts):
+    image = partitions.path(f"{name}_a")
+    image.unlink()
+    run("mkfs.erofs", "-zlz4hc", f"-T{BUILD_TIME}", f"--mount-point=/{name}",
+        f"--file-contexts={contexts}", image, tree)
+
+
+def customize(partitions, gpu_driver, build_tools, work):
+    system, vendor, odm = work / "system", work / "vendor", work / "odm"
     run("fsck.erofs", f"--extract={system}", "--no-preserve", partitions.path("system_a"))
     run("fsck.erofs", f"--extract={vendor}", "--preserve", partitions.path("vendor_a"))
+    run("fsck.erofs", f"--extract={odm}", "--preserve", partitions.path("odm_a"))
 
     for pattern in REMOVED_FROM_VENDOR:
         matches = list(vendor.glob(pattern))
@@ -252,23 +267,34 @@ def customize_vendor(partitions, gpu_driver, build_tools, work):
         for path in matches:
             path.unlink()
     overlay = build_overlay(build_tools, system / "system/framework/framework-res.apk", work)
-    for name, source in {**gpu_driver, f"overlay/{overlay.name}": overlay}.items():
+    agent = sign(build_tools, AGENT_APK, work / "VertolisAgent.apk")
+    (vendor / "app/VertolisAgent").mkdir(mode=0o755, parents=True)
+    added = {
+        **gpu_driver,
+        "overlay/VertolisFramework.apk": overlay,
+        "app/VertolisAgent/VertolisAgent.apk": agent,
+    }
+    for name, source in added.items():
         shutil.copyfile(source, vendor / name)
         os.chown(vendor / name, 0, 0)
         os.chmod(vendor / name, 0o644)
     with open(vendor / "build.prop", "a") as properties:
         # Keeps the network card under the name that Android's Ethernet service looks for.
         properties.write("ro.vendor.disable_rename_eth0=1\n")
+    with open(vendor / "etc/selinux/vendor_sepolicy.cil", "a") as policy:
+        policy.write(AGENT_POLICY + "\n")
+    # Android would keep using this copy, which lacks the rule above. It now compiles its own.
+    (odm / "etc/selinux/precompiled_sepolicy").unlink()
 
     contexts = work / "file_contexts"
     contexts.write_text(
         (system / "system/etc/selinux/plat_file_contexts").read_text()
         + (vendor / "etc/selinux/vendor_file_contexts").read_text()
+        + (odm / "etc/selinux/odm_file_contexts").read_text()
         + "".join(f"/vendor/{re.escape(name)} {GPU_DRIVER_LABEL}\n" for name in gpu_driver)
     )
-    partitions.path("vendor_a").unlink()
-    run("mkfs.erofs", "-zlz4hc", f"-T{BUILD_TIME}", "--mount-point=/vendor",
-        f"--file-contexts={contexts}", partitions.path("vendor_a"), vendor)
+    repack(partitions, "vendor", vendor, contexts)
+    repack(partitions, "odm", odm, contexts)
 
 
 def disable_verification(vbmeta):
@@ -278,15 +304,18 @@ def disable_verification(vbmeta):
         image.write(struct.pack(">I", VBMETA_VERIFICATION_DISABLED))
 
 
-def write_disk(path, partitions):
-    """Writes a sparse GPT disk. Partitions are (name, size, source or None)."""
+def partition_table(partitions):
+    """Returns the primary GPT, the backup GPT, the disk size and the offset of each partition.
+
+    Partitions are (name, size).
+    """
     entries, plan, sector = b"", [], 2048
-    for name, size, source in partitions:
+    for name, size in partitions:
         count = -(-size // MIB) * (MIB // SECTOR)
         entries += LINUX_DATA.bytes_le + uuid.uuid4().bytes_le
         entries += struct.pack("<QQQ", sector, sector + count - 1, 0)
         entries += name.encode("utf-16-le").ljust(72, b"\0")
-        plan.append((sector * SECTOR, source))
+        plan.append(sector * SECTOR)
         sector += count
     total = sector + 2048
     entries = entries.ljust(128 * 128, b"\0")
@@ -297,25 +326,35 @@ def write_disk(path, partitions):
                            total - 34, disk_id, table, 128, 128, zlib.crc32(entries))
         return data[:16] + struct.pack("<I", zlib.crc32(data)) + data[20:]
 
+    protective = struct.pack("<B3sB3sII", 0, b"\0\2\0", 0xEE, b"\xff" * 3, 1, min(total - 1, 0xFFFFFFFF))
+    boot_sector = (b"\0" * 446 + protective).ljust(510, b"\0") + b"\x55\xaa"
+    primary = boot_sector + header(1, total - 1, 2).ljust(SECTOR, b"\0") + entries
+    backup = entries + header(total - 1, 1, total - 33).ljust(SECTOR, b"\0")
+    return primary, backup, total * SECTOR, plan
+
+
+def write_system_disk(path, images, super_image):
+    sources = [(f"{name}_{slot}", images / f"{name}.img") for slot in "ab" for name in SLOT_IMAGES]
+    sources.append(("super", super_image))
+    primary, backup, size, offsets = partition_table([(name, image.stat().st_size) for name, image in sources])
     with open(path, "wb") as disk:
-        disk.truncate(total * SECTOR)
-        disk.seek(446)
-        disk.write(struct.pack("<B3sB3sII", 0, b"\0\2\0", 0xEE, b"\xff" * 3, 1, min(total - 1, 0xFFFFFFFF)))
-        disk.seek(510)
-        disk.write(b"\x55\xaa" + header(1, total - 1, 2))
-        disk.seek(2 * SECTOR)
-        disk.write(entries)
-        disk.seek((total - 33) * SECTOR)
-        disk.write(entries + header(total - 1, 1, total - 33))
-        for offset, source in plan:
-            if source is None:
-                continue
+        disk.truncate(size)
+        disk.write(primary)
+        for (_, source), offset in zip(sources, offsets):
             with open(source, "rb") as image:
                 while block := image.read(MIB):
                     if block.count(0) != len(block):
                         disk.seek(offset)
                         disk.write(block)
                     offset += len(block)
+        disk.seek(size - len(backup))
+        disk.write(backup)
+
+
+def write_data_disk_header(path, gibibytes):
+    """Saves the table only. The disk itself starts empty and Android formats it."""
+    partitions = [("misc", MIB), ("frp", MIB), ("metadata", 64 * MIB), ("userdata", gibibytes << 30)]
+    path.write_bytes(partition_table(partitions)[0])
 
 
 def vbmeta_properties(images, tools):
@@ -335,7 +374,9 @@ def write_boot_files(images, tools, boot_config, work, output):
 
     ramdisk = (work / "vendor_boot/vendor_ramdisk00").read_bytes() + (work / "init_boot/ramdisk").read_bytes()
     lines = [(work / "vendor_boot/bootconfig").read_text().strip()]
-    lines += [f'androidboot.{key}="{value}"' for key, value in boot_config.items()]
+    for key, value in boot_config.items():
+        values = value if isinstance(value, (list, tuple)) else [value]
+        lines.append(f"androidboot.{key}=" + ",".join(f'"{item}"' for item in values))
     config = "\n".join(lines).encode() + b"\n\0"
     config += b"\0" * (-(len(ramdisk) + len(config)) % 4)
     trailer = struct.pack("<II", len(config), sum(config) & 0xFFFFFFFF) + b"#BOOTCONFIG\n"
@@ -347,9 +388,12 @@ def main():
     parser.add_argument("--output", type=Path, default=HERE / "out")
     parser.add_argument("--build-tools", type=Path, required=True, help="Android SDK build-tools/<version> directory")
     parser.add_argument("--data-size", type=int, default=128, help="space offered to apps in GiB, used as it fills")
-    parser.add_argument("--disk-address", default="00:01.0", help="PCI address of the disk in the virtual machine")
+    parser.add_argument("--disk-addresses", nargs=2, default=("00:01.0", "00:01.1"), metavar=("SYSTEM", "DATA"),
+                        help="PCI addresses of the disks in the virtual machine")
     parser.add_argument("--debug", action="store_true", help="open a root console on hvc1")
     options = parser.parse_args()
+    if not AGENT_APK.exists():
+        sys.exit("build the agent first: cd agent && ./gradlew assembleRelease")
     if os.geteuid() != 0:
         sys.exit("run as root, file owners would be lost otherwise")
 
@@ -372,22 +416,16 @@ def main():
     print("customizing Android")
     partitions = SuperImage(tools, logical)
     partitions.unpack(images / "super.img")
-    customize_vendor(partitions, extract_gpu_driver(emulator, work), options.build_tools, work)
+    customize(partitions, extract_gpu_driver(emulator, work), options.build_tools, work)
     partitions.pack(work / "super.raw")
     disable_verification(images / "vbmeta.img")
 
-    print("writing the disk")
-    disk = [("misc", MIB, None), ("frp", MIB, None)]
-    for slot in "ab":
-        for name in SLOT_IMAGES:
-            image = images / f"{name}.img"
-            disk.append((f"{name}_{slot}", image.stat().st_size, image))
-    disk.append(("super", (work / "super.raw").stat().st_size, work / "super.raw"))
-    disk += [("metadata", 64 * MIB, None), ("userdata", options.data_size << 30, None)]
-    write_disk(output / "disk.img", disk)
+    print("writing the disks")
+    write_system_disk(output / "system.img", images, work / "super.raw")
+    write_data_disk_header(output / "data.gpt", options.data_size)
 
     boot_config = BOOT_CONFIG | vbmeta_properties(images, tools)
-    boot_config["boot_devices"] = f"pci0000:00/0000:{options.disk_address}"
+    boot_config["boot_devices"] = [f"pci0000:00/0000:{address}" for address in options.disk_addresses]
     boot_config["serialconsole"] = "0"
     if options.debug:
         boot_config |= {"console": "hvc1", "serialconsole": "1"}

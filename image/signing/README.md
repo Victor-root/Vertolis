@@ -1,0 +1,1 @@
+These are the public AOSP test keys that sign the prebuilt Android image. The agent has to share its signature to get system permissions. They protect nothing and will be replaced by private keys once Vertolis builds its own Android.
