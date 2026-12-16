@@ -1,0 +1,383 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Victor-root <65600486+Victor-root@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 02:55:07 +0100
+Subject: [PATCH 3/5] gpu_display: let another program manage the window of
+ each guest display
+
+---
+ .../gpu_display_win/mouse_input_manager.rs    |  15 +-
+ gpu_display/src/gpu_display_win/surface.rs    |  15 +-
+ .../virtual_display_manager.rs                |  18 ++-
+ .../src/gpu_display_win/window_manager.rs     | 129 ++++++++++++++++--
+ .../window_message_dispatcher.rs              |  23 +---
+ .../window_procedure_thread.rs                |   7 +
+ 6 files changed, 165 insertions(+), 42 deletions(-)
+
+diff --git a/gpu_display/src/gpu_display_win/mouse_input_manager.rs b/gpu_display/src/gpu_display_win/mouse_input_manager.rs
+index 44a08df..28c2d56 100644
+--- a/gpu_display/src/gpu_display_win/mouse_input_manager.rs
++++ b/gpu_display/src/gpu_display_win/mouse_input_manager.rs
+@@ -20,6 +20,7 @@ use euclid::Point2D;
+ use euclid::Size2D;
+ use euclid::Transform2D;
+ use euclid::Vector2D;
++use linux_input_sys::constants::KEY_BACK;
+ use linux_input_sys::virtio_input_event;
+ use smallvec::smallvec;
+ use smallvec::SmallVec;
+@@ -416,12 +417,20 @@ impl MouseInputManager {
+     }
+ 
+     fn handle_mouse_button_back(&mut self, window: &GuiWindow, down: bool) {
+-        if let MouseMode::Relative = self.mouse_mode {
+-            self.display_event_dispatcher.dispatch(
++        match self.mouse_mode {
++            // A touchscreen has no such button, the guest gets the key that does the same.
++            MouseMode::Touchscreen => self.display_event_dispatcher.dispatch(
++                window,
++                &[virtio_input_event::key(
++                    KEY_BACK, down, /* repeat */ false,
++                )],
++                EventDeviceKind::Keyboard,
++            ),
++            MouseMode::Relative => self.display_event_dispatcher.dispatch(
+                 window,
+                 &[virtio_input_event::back_click(down)],
+                 EventDeviceKind::Mouse,
+-            );
++            ),
+         }
+     }
+ 
+diff --git a/gpu_display/src/gpu_display_win/surface.rs b/gpu_display/src/gpu_display_win/surface.rs
+index 5e1f411..28c8898 100644
+--- a/gpu_display/src/gpu_display_win/surface.rs
++++ b/gpu_display/src/gpu_display_win/surface.rs
+@@ -33,6 +33,7 @@ use winapi::shared::minwindef::LPARAM;
+ use winapi::shared::minwindef::LRESULT;
+ use winapi::shared::minwindef::TRUE;
+ use winapi::shared::minwindef::WPARAM;
++use winapi::um::winuser::GET_WHEEL_DELTA_WPARAM;
+ use winapi::um::winuser::VK_F4;
+ use winapi::um::winuser::VK_MENU;
+ use winapi::um::winuser::WM_CLOSE;
+@@ -40,12 +41,13 @@ use winapi::um::winuser::WM_CLOSE;
+ use super::keyboard_input_manager::KeyboardInputManager;
+ use super::math_util::Size2DCheckedCast;
+ use super::mouse_input_manager::MouseInputManager;
+-use super::virtual_display_manager::NoopVirtualDisplayManager as VirtualDisplayManager;
++use super::virtual_display_manager::UnscaledVirtualDisplayManager as VirtualDisplayManager;
+ #[cfg(feature = "gfxstream_display")]
+ use super::window::BasicWindow;
+ use super::window::GuiWindow;
+-use super::window_manager::NoopWindowManager as WindowManager;
++use super::window_manager::AppWindowManager as WindowManager;
+ use super::window_message_processor::GeneralMessage;
++use super::window_message_processor::MouseMessage;
+ use super::window_message_processor::SurfaceResources;
+ use super::window_message_processor::WindowMessage;
+ use super::window_message_processor::WindowPosMessage;
+@@ -300,13 +302,18 @@ impl Surface {
+             WindowMessage::HostViewportChange { l_param } => {
+                 self.on_host_viewport_change(window, l_param)
+             }
++            WindowMessage::Mouse(MouseMessage::MouseWheel { w_param, l_param }) => self
++                .window_manager
++                .handle_mouse_wheel(window, 0, GET_WHEEL_DELTA_WPARAM(w_param), l_param),
+             // The following messages are handled by other modules.
+             WindowMessage::WindowActivate { .. }
+             | WindowMessage::Mouse(_)
+             | WindowMessage::KeyboardFocus => (),
+-            WindowMessage::Other(..) => {
++            WindowMessage::Other(packet) => {
+                 // Request default processing for messages that we don't explicitly handle.
+-                ret = None;
++                if !self.window_manager.handle_other_message(window, &packet) {
++                    ret = None;
++                }
+             }
+         }
+         ret
+diff --git a/gpu_display/src/gpu_display_win/virtual_display_manager.rs b/gpu_display/src/gpu_display_win/virtual_display_manager.rs
+index a5c33b0..d2db962 100644
+--- a/gpu_display/src/gpu_display_win/virtual_display_manager.rs
++++ b/gpu_display/src/gpu_display_win/virtual_display_manager.rs
+@@ -2,6 +2,7 @@
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
++use euclid::point2;
+ use euclid::Box2D;
+ use euclid::Size2D;
+ use euclid::Transform2D;
+@@ -13,24 +14,29 @@ type HostWindowSize = Size2D<i32, HostWindowSpace>;
+ type VirtualDisplaySize = Size2D<i32, VirtualDisplaySpace>;
+ type HostToGuestTransform = Transform2D<f64, HostWindowSpace, VirtualDisplaySpace>;
+ 
+-/// This struct is managing the host window to guest display coordinates transform.
+-pub struct NoopVirtualDisplayManager {
++/// Maps the host window onto the top left corner of the guest display, one pixel to one pixel.
++///
++/// The guest display is as large as the monitor and the guest lays the application out in the area
++/// that the window shows, so resizing the window never stretches the picture.
++pub struct UnscaledVirtualDisplayManager {
++    virtual_display_size: VirtualDisplaySize,
+     host_to_guest_transform: HostToGuestTransform,
+ }
+ 
+-impl NoopVirtualDisplayManager {
++impl UnscaledVirtualDisplayManager {
+     pub fn new(
+         _host_viewport_size: &HostWindowSize,
+-        _virtual_display_size: &VirtualDisplaySize,
++        virtual_display_size: &VirtualDisplaySize,
+     ) -> Self {
+         Self {
+-            host_to_guest_transform: Default::default(),
++            virtual_display_size: *virtual_display_size,
++            host_to_guest_transform: HostToGuestTransform::identity(),
+         }
+     }
+ 
+     /// Returns the rectangle to show the virtual display in the host window coordinate.
+     pub fn get_virtual_display_projection_box(&self) -> Box2D<i32, HostWindowSpace> {
+-        Default::default()
++        Box2D::from_origin_and_size(point2(0, 0), self.virtual_display_size.cast_unit())
+     }
+ 
+     pub fn update_host_guest_transforms(&mut self, _host_viewport_size: &HostWindowSize) {}
+diff --git a/gpu_display/src/gpu_display_win/window_manager.rs b/gpu_display/src/gpu_display_win/window_manager.rs
+index f9ca33d..98a4851 100644
+--- a/gpu_display/src/gpu_display_win/window_manager.rs
++++ b/gpu_display/src/gpu_display_win/window_manager.rs
+@@ -4,36 +4,145 @@
+ 
+ use std::rc::Rc;
+ 
++use anyhow::Context;
+ use anyhow::Result;
++use base::error;
+ use base::Tube;
++use euclid::point2;
++use winapi::shared::minwindef::LPARAM;
++use winapi::shared::minwindef::UINT;
++use winapi::shared::windef::HWND;
++use winapi::shared::windef::RECT;
++use winapi::shared::windowsx::GET_X_LPARAM;
++use winapi::shared::windowsx::GET_Y_LPARAM;
++use winapi::um::winuser::PostMessageW;
++use winapi::um::winuser::GET_WHEEL_DELTA_WPARAM;
++use winapi::um::winuser::GWL_STYLE;
++use winapi::um::winuser::SIZE_MINIMIZED;
++use winapi::um::winuser::SWP_NOACTIVATE;
++use winapi::um::winuser::SWP_NOZORDER;
++use winapi::um::winuser::WM_APP;
++use winapi::um::winuser::WM_CLOSE;
++use winapi::um::winuser::WM_DPICHANGED;
++use winapi::um::winuser::WM_MOUSEHWHEEL;
++use winapi::um::winuser::WS_CLIPCHILDREN;
++use winapi::um::winuser::WS_OVERLAPPEDWINDOW;
+ 
+ use super::math_util::Size;
++use super::math_util::SysRectExtension;
+ use super::surface::DisplayProperties;
++use super::window::BasicWindow;
+ use super::window::GuiWindow;
++use super::window::MessagePacket;
+ use super::window_message_processor::WindowPosMessage;
+ 
+-pub(crate) struct NoopWindowManager {}
++const WINDOW_STYLE: u32 = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
+ 
+-impl NoopWindowManager {
+-    /// If initialized in fullscreen mode, we would use 16:9 aspect ratio when switching to windowed
+-    /// mode. Note that the caller should call `set_initial_window_pos()` after window messages can
+-    /// be routed to `WindowManager`.
++/// Names the window, as a number, that receives the messages below. It belongs to the program that
++/// decides when the display windows are shown and what they look like.
++const OWNER_VARIABLE: &str = "VERTOLIS_WINDOW_OWNER";
++
++// All carry the scanout in `w_param`.
++/// The hidden window of a scanout is ready, its handle is in `l_param`.
++const WM_OWNER_WINDOW_READY: UINT = WM_APP;
++/// The client area changed, its width and height are in `l_param` as in `WM_SIZE`.
++const WM_OWNER_WINDOW_RESIZED: UINT = WM_APP + 1;
++/// The user wants to close the window, which stays as it is.
++const WM_OWNER_CLOSE_REQUESTED: UINT = WM_APP + 2;
++/// The wheel moved. `l_param` has four 16 bit numbers, from the lowest: the place of the pointer in
++/// the client area, x and y, then the signed horizontal and vertical movements in wheel units.
++const WM_OWNER_WHEEL: UINT = WM_APP + 5;
++
++/// Lets another program manage the window of each guest display.
++pub(crate) struct AppWindowManager {
++    owner: usize,
++}
++
++impl AppWindowManager {
++    /// Note that the caller should call `set_initial_window_pos()` after window messages can be
++    /// routed to `WindowManager`.
+     pub fn new(
+         _window: &GuiWindow,
+         _display_properties: &DisplayProperties,
+         _initial_host_viewport_size: Size,
+         _gpu_main_display_tube: Option<Rc<Tube>>,
+     ) -> Result<Self> {
+-        Ok(Self {})
++        let owner = std::env::var(OWNER_VARIABLE)
++            .with_context(|| format!("When reading {OWNER_VARIABLE}"))?
++            .parse()
++            .with_context(|| format!("When parsing {OWNER_VARIABLE}"))?;
++        Ok(Self { owner })
+     }
+ 
+-    /// This should be called only after window messages can be routed to `WindowManager`, since we
+-    /// rely on them to properly set the host viewport size after resizing the window.
+-    pub fn set_initial_window_pos(&mut self, _window: &GuiWindow) -> Result<()> {
++    /// This should be called only after window messages can be routed to `WindowManager`.
++    pub fn set_initial_window_pos(&mut self, window: &GuiWindow) -> Result<()> {
++        window
++            .set_attribute(GWL_STYLE, WINDOW_STYLE as isize)
++            .context("When styling the window")?;
++        window.flush_window_style_change()?;
++        // SAFETY: the owner only uses the handle to send messages while this process runs.
++        let handle = unsafe { window.handle() };
++        self.notify_owner(window, WM_OWNER_WINDOW_READY, handle as LPARAM);
+         Ok(())
+     }
+ 
+     pub fn handle_display_change(&mut self, _window: &GuiWindow) {}
+ 
+-    pub fn handle_window_pos_message(&mut self, _window: &GuiWindow, _message: &WindowPosMessage) {}
++    pub fn handle_window_pos_message(&mut self, window: &GuiWindow, message: &WindowPosMessage) {
++        if let WindowPosMessage::WindowSizeChanged { w_param, l_param } = message {
++            if *w_param != SIZE_MINIMIZED {
++                self.notify_owner(window, WM_OWNER_WINDOW_RESIZED, *l_param);
++            }
++        }
++    }
++
++    /// Returns whether the message needs no default processing.
++    pub fn handle_other_message(&mut self, window: &GuiWindow, packet: &MessagePacket) -> bool {
++        match packet.msg {
++            WM_CLOSE => self.notify_owner(window, WM_OWNER_CLOSE_REQUESTED, 0),
++            WM_DPICHANGED => {
++                // SAFETY: Windows passes a valid rectangle with this message.
++                let suggested = unsafe { *(packet.l_param as *const RECT) };
++                if let Err(e) = window.set_pos(&suggested.to_rect(), SWP_NOACTIVATE | SWP_NOZORDER)
++                {
++                    error!("Failed to follow the new monitor scale: {:?}", e);
++                }
++            }
++            WM_MOUSEHWHEEL => {
++                let delta = GET_WHEEL_DELTA_WPARAM(packet.w_param);
++                self.handle_mouse_wheel(window, delta, 0, packet.l_param)
++            }
++            _ => return false,
++        }
++        true
++    }
++
++    /// A touchscreen cannot report the wheel, so the owner passes it on to the guest.
++    pub fn handle_mouse_wheel(
++        &mut self,
++        window: &GuiWindow,
++        horizontal: i16,
++        vertical: i16,
++        l_param: LPARAM,
++    ) {
++        match window.screen_to_client(point2(GET_X_LPARAM(l_param), GET_Y_LPARAM(l_param))) {
++            Ok(pointer) => {
++                let words = [pointer.x as i16, pointer.y as i16, horizontal, vertical];
++                let packed = words
++                    .iter()
++                    .rev()
++                    .fold(0u64, |packed, word| packed << 16 | u64::from(*word as u16));
++                self.notify_owner(window, WM_OWNER_WHEEL, packed as LPARAM);
++            }
++            Err(e) => error!("Failed to locate the pointer: {:?}", e),
++        }
++    }
++
++    fn notify_owner(&self, window: &GuiWindow, message: UINT, l_param: LPARAM) {
++        let scanout = window.scanout_id() as usize;
++        // SAFETY: no pointer is passed, and an owner that is gone makes the call fail.
++        if unsafe { PostMessageW(self.owner as HWND, message, scanout, l_param) } == 0 {
++            error!("The window owner does not answer");
++        }
++    }
+ }
+diff --git a/gpu_display/src/gpu_display_win/window_message_dispatcher.rs b/gpu_display/src/gpu_display_win/window_message_dispatcher.rs
+index 5359a92..98b15b3 100644
+--- a/gpu_display/src/gpu_display_win/window_message_dispatcher.rs
++++ b/gpu_display/src/gpu_display_win/window_message_dispatcher.rs
+@@ -29,7 +29,6 @@ use winapi::um::winuser::GetForegroundWindow;
+ use winapi::um::winuser::PostQuitMessage;
+ use winapi::um::winuser::RemovePropW;
+ use winapi::um::winuser::HRAWINPUT;
+-use winapi::um::winuser::WM_CLOSE;
+ use winapi::um::winuser::WM_INPUT;
+ use winapi::um::winuser::WM_NCDESTROY;
+ 
+@@ -553,26 +552,11 @@ impl WindowMessageDispatcher {
+     ) -> Option<LRESULT> {
+         // Windows calls WndProc as a subroutine when we call `DestroyWindow()`. So, when handling
+         // WM_DESTROY/WM_NCDESTROY for one window, we would avoid calling `DestroyWindow()` on
+-        // another window to avoid recursively mutably borrowing self. Instead, we do
+-        // `DestroyWindow()` and clean up all associated resources on WM_CLOSE. The long-term fix is
+-        // tracked by b/314379499.
++        // another window to avoid recursively mutably borrowing self. The long-term fix is tracked by
++        // b/314379499. `WM_CLOSE` reaches the window manager, whose owner decides what it means.
+         match packet.msg {
+-            WM_CLOSE => {
+-                // If the window is in-use, return it to the vacant window pool.
+-                // TODO(b/314309389): This only frees the `Surface` in WndProc thread, while the
+-                // corresponding guest display isn't unplugged. We might need to figure out a way to
+-                // inform `gpu_control_tube` to remove that display.
+-                if self.try_release_surface_and_dissociate_gui_window(hwnd) {
+-                    // If the service isn't connnected (e.g. when debugging the emulator alone), we
+-                    // would request shutdown if no window is in-use anymore.
+-                    if self.gpu_main_display_tube.is_none() && self.in_use_gui_windows.is_empty() {
+-                        self.request_shutdown_gpu_display();
+-                    }
+-                    return Some(0);
+-                }
+-            }
+             // Don't use any reference to `self` when handling WM_DESTROY/WM_NCDESTROY, since it is
+-            // likely already mutably borrowed when handling WM_CLOSE on the same stack.
++            // likely already mutably borrowed on the same stack.
+             WM_NCDESTROY => {
+                 info!("Window {:p} destroyed", hwnd);
+                 // We don't care if removing the dispatcher pointer succeeds, since this window will
+@@ -591,6 +575,7 @@ impl WindowMessageDispatcher {
+     /// Signals GpuDisplay to close. This is not going to release any resources right away, but the
+     /// closure of GpuDisplay will trigger shutting down the entire VM, and all resources will be
+     /// released by then.
++    #[cfg_attr(not(feature = "kiwi"), allow(dead_code))]
+     fn request_shutdown_gpu_display(&self) {
+         if let Err(e) = self.close_requested_event.signal() {
+             error!("Failed to signal close requested event: {}", e);
+diff --git a/gpu_display/src/gpu_display_win/window_procedure_thread.rs b/gpu_display/src/gpu_display_win/window_procedure_thread.rs
+index a66b438..f04c258 100644
+--- a/gpu_display/src/gpu_display_win/window_procedure_thread.rs
++++ b/gpu_display/src/gpu_display_win/window_procedure_thread.rs
+@@ -45,6 +45,7 @@ use winapi::shared::minwindef::LPARAM;
+ use winapi::shared::minwindef::LRESULT;
+ use winapi::shared::minwindef::UINT;
+ use winapi::shared::minwindef::WPARAM;
++use winapi::shared::windef::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2;
+ use winapi::shared::windef::HWND;
+ use winapi::um::winbase::INFINITE;
+ use winapi::um::winbase::WAIT_OBJECT_0;
+@@ -244,6 +245,12 @@ impl WindowProcedureThread {
+     }
+ 
+     fn start_thread(max_num_windows: u32, gpu_main_display_tube: Option<Tube>) -> Result<Self> {
++        // The guest draws for the real pixels of the monitor, Windows must not scale the windows.
++        // SAFETY: trivially safe
++        if unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) } == 0
++        {
++            syscall_bail!("Failed to call SetProcessDpiAwarenessContext()");
++        }
+         let (message_router_handle_sender, message_router_handle_receiver) = channel();
+         let message_loop_state = Arc::new(AtomicI32::new(MessageLoopState::NotStarted as i32));
+         let close_requested_event = Event::new().unwrap();

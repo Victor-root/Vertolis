@@ -1,0 +1,59 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Victor-root <65600486+Victor-root@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 14:56:45 +0100
+Subject: [PATCH 5/5] gpu_display: fix the side buttons of the mouse on Windows
+
+---
+ .../window_message_processor.rs               | 20 +++++++++----------
+ 1 file changed, 10 insertions(+), 10 deletions(-)
+
+diff --git a/gpu_display/src/gpu_display_win/window_message_processor.rs b/gpu_display/src/gpu_display_win/window_message_processor.rs
+index 21da773..b5ca1c0 100644
+--- a/gpu_display/src/gpu_display_win/window_message_processor.rs
++++ b/gpu_display/src/gpu_display_win/window_message_processor.rs
+@@ -15,12 +15,12 @@ use euclid::point2;
+ use euclid::size2;
+ use euclid::Rect;
+ use linux_input_sys::virtio_input_event;
++use winapi::shared::minwindef::HIWORD;
+ use winapi::shared::minwindef::LPARAM;
+ use winapi::shared::minwindef::LRESULT;
+ use winapi::shared::minwindef::UINT;
+ use winapi::shared::minwindef::WPARAM;
+ use winapi::um::winuser::HRAWINPUT;
+-use winapi::um::winuser::MK_XBUTTON1;
+ use winapi::um::winuser::SWP_HIDEWINDOW;
+ use winapi::um::winuser::SWP_SHOWWINDOW;
+ use winapi::um::winuser::WINDOWPOS;
+@@ -50,6 +50,7 @@ use winapi::um::winuser::WM_WINDOWPOSCHANGED;
+ use winapi::um::winuser::WM_WINDOWPOSCHANGING;
+ use winapi::um::winuser::WM_XBUTTONDOWN;
+ use winapi::um::winuser::WM_XBUTTONUP;
++use winapi::um::winuser::XBUTTON1;
+ 
+ use super::keyboard_input_manager::KeyboardInputManager;
+ use super::window::BasicWindow;
+@@ -386,15 +387,14 @@ impl From<&MessagePacket> for WindowMessage {
+             WM_MBUTTONDOWN | WM_MBUTTONUP => Self::Mouse(MouseMessage::MiddleMouseButton {
+                 is_down: msg == WM_MBUTTONDOWN,
+             }),
+-            WM_XBUTTONDOWN | WM_XBUTTONUP => Self::Mouse(if w_param & MK_XBUTTON1 == MK_XBUTTON1 {
+-                MouseMessage::ForwardMouseButton {
+-                    is_down: msg == WM_XBUTTONDOWN,
+-                }
+-            } else {
+-                MouseMessage::BackMouseButton {
+-                    is_down: msg == WM_XBUTTONDOWN,
+-                }
+-            }),
++            WM_XBUTTONDOWN | WM_XBUTTONUP => {
++                let is_down = msg == WM_XBUTTONDOWN;
++                // The button states in the low word no longer include a button that was released.
++                Self::Mouse(match HIWORD(w_param as u32) {
++                    XBUTTON1 => MouseMessage::BackMouseButton { is_down },
++                    _ => MouseMessage::ForwardMouseButton { is_down },
++                })
++            }
+             WM_MOUSEWHEEL => Self::Mouse(MouseMessage::MouseWheel { w_param, l_param }),
+             WM_SETCURSOR => Self::Mouse(MouseMessage::SetCursor),
+             WM_SETFOCUS => Self::KeyboardFocus,
