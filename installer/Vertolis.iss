@@ -37,8 +37,8 @@ Name: "fr"; MessagesFile: "compiler:Languages\French.isl"
 [CustomMessages]
 en.Diagnostics=Troubleshooting:
 fr.Diagnostics=Diagnostic :
-en.AndroidLog=Keep the log of Android on this computer, to look into problems
-fr.AndroidLog=Conserver le journal d'Android sur cet ordinateur, pour étudier les problèmes
+en.DetailedJournal=Keep a detailed journal on this computer, to look into problems
+fr.DetailedJournal=Tenir un journal détaillé sur cet ordinateur, pour étudier les problèmes
 en.TurningOn=Turning on the Windows Hypervisor Platform...
 fr.TurningOn=Activation de la plateforme de l'hyperviseur Windows...
 en.NotTurnedOn=The Windows Hypervisor Platform could not be turned on. Vertolis needs it: it can be turned on in "Turn Windows features on or off", then the computer must be restarted.
@@ -49,7 +49,7 @@ en.DeleteData=Also delete the Android apps and all their data?
 fr.DeleteData=Supprimer aussi les applications Android et toutes leurs données ?
 
 [Tasks]
-Name: androidlog; Description: "{cm:AndroidLog}"; GroupDescription: "{cm:Diagnostics}"
+Name: detailedjournal; Description: "{cm:DetailedJournal}"; GroupDescription: "{cm:Diagnostics}"
 
 [Files]
 Source: "{#Parts}\vertolis.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -60,6 +60,9 @@ Source: "{#Parts}\setup\*"; DestDir: "{app}\setup"; Flags: ignoreversion recurse
 Source: "{#Parts}\android\*"; DestDir: "{app}\android"; Flags: ignoreversion
 ; The last file: whether to restart is decided before the steps that follow the files.
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion; AfterInstall: TurnHypervisorOn
+
+[Icons]
+Name: "{autoprograms}\Vertolis"; Filename: "{app}\setup\VertolisSetup.exe"
 
 [Code]
 const
@@ -126,10 +129,10 @@ begin
   if CurStep <> ssPostInstall then
     Exit;
   Settings := ExpandConstant('{localappdata}\Vertolis\settings.json');
-  if WizardIsTaskSelected('androidlog') and not FileExists(Settings) then
+  if WizardIsTaskSelected('detailedjournal') and not FileExists(Settings) then
   begin
     ForceDirectories(ExtractFileDir(Settings));
-    SaveStringToFile(Settings, '{"android_log": true}', False);
+    SaveStringToFile(Settings, '{"detailed_journal": true}', False);
   end;
   Vertolis('register');
 end;
