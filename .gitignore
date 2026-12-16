@@ -2,3 +2,7 @@
 /engine/gfxstream/
 /image/cache/
 /image/out/
+/agent/.gradle/
+/agent/.kotlin/
+/agent/build/
+/agent/local.properties
