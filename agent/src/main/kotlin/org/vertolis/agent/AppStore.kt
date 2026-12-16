@@ -139,6 +139,10 @@ class AppStore(private val context: Context) {
             start(PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_MUTABLE).intentSender)
             val answer = result.get(RESULT_TIMEOUT_MIN, TimeUnit.MINUTES)
             val status = answer.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+            Journal.say(
+                Journal.Tag.INSTALL,
+                "Android answered $status ${answer.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)}",
+            )
             if (status != PackageInstaller.STATUS_SUCCESS) {
                 throw IllegalStateException(answer.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "status $status")
             }

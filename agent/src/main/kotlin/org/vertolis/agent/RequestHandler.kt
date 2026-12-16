@@ -14,7 +14,7 @@ class RequestHandler(
     private val store: AppStore,
 ) {
 
-    private val pointer = Pointer()
+    private val pointer = Pointer(context)
     private val preferences = Preferences(context)
 
     fun takesTime(request: JSONObject) = request.getString("type") in SLOW_REQUESTS
@@ -37,6 +37,12 @@ class RequestHandler(
                     request.getInt("height"),
                     request.getInt("density"),
                 )
+            }
+            "ping" -> JSONObject()
+            "journal" -> done { Journal.isDetailed = request.getBoolean("detailed") }
+            "mouse" -> done {
+                pointer.rightClickGoesBack = request.getBoolean("right_click_goes_back")
+                pointer.dragScrolls = request.getBoolean("drag_scrolls")
             }
             "close" -> done { windows.close(request.getInt("task")) }
             "pointer" -> done {

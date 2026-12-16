@@ -44,6 +44,11 @@ class DesktopWindows(private val context: Context) {
 
     private var organizer = Organizer()
 
+    /** The app that the user sees, if any. */
+    @Volatile
+    var packageInFront: String? = null
+        private set
+
     private inner class Organizer : DisplayAreaOrganizer(handler::post) {
         override fun onDisplayAreaAppeared(area: DisplayAreaInfo, leash: SurfaceControl) {
             if (organizer === this) add(area)
@@ -52,6 +57,7 @@ class DesktopWindows(private val context: Context) {
         /** The system UI wants the same areas for a zoom effect, and the last one to ask gets them. */
         override fun onDisplayAreaVanished(area: DisplayAreaInfo) {
             if (organizer !== this) return
+            Journal.say(Journal.Tag.WINDOW, "the area of display ${area.displayId} was taken")
             areas.remove(area.displayId)
             if (displays.getDisplay(area.displayId) != null) takeAreas()
         }
@@ -123,6 +129,9 @@ class DesktopWindows(private val context: Context) {
         val size = sizes[display] ?: return
         // Android would keep the smallest width of the monitor, and phones would get tablet layouts.
         val smallestWidth = min(size.width, size.height) * DisplayMetrics.DENSITY_DEFAULT / size.density
+        Journal.detail(Journal.Tag.WINDOW) {
+            "display $display becomes ${size.width}x${size.height}, density ${size.density}, smallest width $smallestWidth"
+        }
         organizer.applyTransaction(
             WindowContainerTransaction()
                 .setBounds(area, Rect(0, 0, size.width, size.height))
@@ -143,6 +152,10 @@ class DesktopWindows(private val context: Context) {
         val visible = context.getSystemService(ActivityManager::class.java).getRunningTasks(MAX_TASKS)
             .filter { VISIBLE.getBoolean(it) && ACTIVITY_TYPE.getInt(it) != ACTIVITY_TYPE_HOME }
             .groupBy(DISPLAY::getInt)
+        packageInFront = visible.values.firstOrNull()?.first()?.baseActivity?.packageName
+        Journal.detail(Journal.Tag.WINDOW) {
+            visible.values.flatten().joinToString(prefix = "visible: ") { "${it.taskId} ${it.topActivity?.flattenToShortString()}" }
+        }
         for (display in shownTasks.keys - visible.keys) {
             shownTasks.remove(display)
             listener(window(display))

@@ -45,6 +45,12 @@ class PackageFile(private val context: Context, private val directory: File, rec
     /** Why Android would refuse the app, in a word that the desktop explains to the user. */
     private fun problem(minimumSdk: Int, installed: PackageInfo?): String? {
         val processors = apks.flatMap(::processors).toSet()
+        Journal.say(
+            Journal.Tag.INSTALL,
+            "$packageName ${info.versionName} (${info.longVersionCode}): ${apks.size} files, " +
+                "processors ${processors.ifEmpty { "any" }} for ${Build.SUPPORTED_ABIS.toList()}, " +
+                "Android $minimumSdk or later for ${Build.VERSION.SDK_INT}, installed ${installed?.longVersionCode}",
+        )
         return when {
             processors.isNotEmpty() && Build.SUPPORTED_ABIS.none { it in processors } -> "processor"
             minimumSdk > Build.VERSION.SDK_INT -> "android_version"

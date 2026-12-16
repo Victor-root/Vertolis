@@ -10,6 +10,7 @@ class AgentApplication : Application() {
         super.onCreate()
         val windows = DesktopWindows(this)
         windows.start()
+        Probe(windows).start()
         thread(name = "host-connection") {
             val users = getSystemService(UserManager::class.java)
             while (!users.isUserUnlocked) Thread.sleep(UNLOCK_POLL_MS)

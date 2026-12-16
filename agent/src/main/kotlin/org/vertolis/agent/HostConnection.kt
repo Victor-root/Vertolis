@@ -41,6 +41,7 @@ class HostConnection(
         val input = DataInputStream(socket.input)
         val output = socket.output
         send(output, JSONObject().put("type", "hello").put("protocol", PROTOCOL))
+        Journal.listen { line -> sendEvent(output, line) }
         windows.listen { event -> sendEvent(output, event) }
         sendApps(output)
         val changes = store.listen { background.execute { sendApps(output) } }
