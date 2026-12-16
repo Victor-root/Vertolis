@@ -1,8 +1,11 @@
 use std::io;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
 use anyhow::Result;
+use log::Level;
+use serde_json::Map;
 use serde_json::Value;
 use tokio::net::windows::named_pipe::NamedPipeServer;
 use tokio::net::windows::named_pipe::ServerOptions;
@@ -15,7 +18,9 @@ use windows::Win32::UI::HiDpi::SetProcessDpiAwarenessContext;
 use crate::android::Android;
 use crate::client;
 use crate::desktop::Desktop;
+use crate::hardware;
 use crate::installer;
+use crate::journal;
 use crate::library::Library;
 use crate::message;
 use crate::message::Reply;
@@ -23,6 +28,7 @@ use crate::message::Request;
 use crate::paths::User;
 use crate::placement::Placements;
 use crate::session::Session;
+use crate::settings::Settings;
 use crate::shell;
 
 const IDLE_CHECK: Duration = Duration::from_secs(30);
@@ -40,6 +46,13 @@ pub async fn run() -> Result<()> {
     unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)? };
     shell::initialize()?;
     let user = User::locate()?;
+    let detailed = Settings::load(&user.settings).is_ok_and(|settings| settings.detailed_journal);
+    journal::start(&user.journal, detailed);
+    log::info!("Vertolis {} starts", env!("CARGO_PKG_VERSION"));
+    for line in hardware::describe().lines() {
+        journal::remember("computer", Level::Info, line);
+    }
+    let settings = user.settings.clone();
     let (desktop, events) = Desktop::start(Placements::load(user.windows.clone()))?;
     let session = Rc::new(Session::new(
         desktop,
@@ -50,7 +63,7 @@ pub async fn run() -> Result<()> {
     let local = tokio::task::LocalSet::new();
     local
         .run_until(async move {
-            tokio::task::spawn_local(session.obey(events, android.clone()));
+            tokio::task::spawn_local(session.clone().obey(events, android.clone()));
             let mut idle_check = interval(IDLE_CHECK);
             loop {
                 tokio::select! {
@@ -58,7 +71,11 @@ pub async fn run() -> Result<()> {
                         let next = listen(&name, false)?;
                         let client = std::mem::replace(&mut pipe, next);
                         if connected.is_ok() {
-                            tokio::task::spawn_local(serve(client, android.clone()));
+                            let keeper = SettingsKeeper {
+                                session: session.clone(),
+                                path: settings.clone(),
+                            };
+                            tokio::task::spawn_local(serve(client, android.clone(), keeper));
                         }
                     }
                     _ = idle_check.tick() => {
@@ -80,18 +97,51 @@ fn listen(name: &str, first: bool) -> io::Result<NamedPipeServer> {
         .create(name)
 }
 
-async fn serve(mut client: NamedPipeServer, android: Rc<Mutex<Android>>) -> Result<()> {
+async fn serve(
+    mut client: NamedPipeServer,
+    android: Rc<Mutex<Android>>,
+    keeper: SettingsKeeper,
+) -> Result<()> {
     let request = message::read(&mut client).await?;
-    let result = answer(request, &mut client, &android).await;
+    let result = answer(request, &mut client, &android, &keeper).await;
     let reply = match result {
         Ok(result) => Reply::Result(result),
-        Err(e) => Reply::Error(format!("{e:#}")),
+        Err(e) => {
+            log::error!("{e:#}");
+            Reply::Error(format!("{e:#}"))
+        }
     };
     message::write(&mut client, &reply).await
 }
 
-async fn answer(request: Request, client: &mut NamedPipeServer, android: &Mutex<Android>) -> Result<Value> {
+/// Answers at once, even while Android starts.
+struct SettingsKeeper {
+    session: Rc<Session>,
+    path: PathBuf,
+}
+
+impl SettingsKeeper {
+    async fn change(&self, changes: Map<String, Value>) -> Result<()> {
+        log::info!("new settings: {changes:?}");
+        let settings = Settings::load(&self.path)?.with(changes)?;
+        settings.save(&self.path)?;
+        journal::set_detailed(settings.detailed_journal);
+        self.session.use_settings(&settings).await
+    }
+}
+
+async fn answer(
+    request: Request,
+    client: &mut NamedPipeServer,
+    android: &Mutex<Android>,
+    keeper: &SettingsKeeper,
+) -> Result<Value> {
     match request {
+        Request::Journal(wanted) => return Ok(journal::view(&wanted)),
+        Request::JournalText(wanted) => return Ok(journal::text(&wanted, &hardware::describe()).into()),
+        Request::ForgetJournal => journal::forget(),
+        Request::Settings => return Ok(serde_json::to_value(Settings::load(&keeper.path)?)?),
+        Request::ChangeSettings(changes) => keeper.change(changes).await?,
         Request::Install { path } => {
             let (agent, _work) = android.lock().await.work().await?;
             installer::install(client, &agent, &path).await?;

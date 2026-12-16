@@ -10,14 +10,19 @@ mod client;
 mod desktop;
 mod disk;
 mod engine;
+mod hardware;
 mod hypervisor;
 mod installer;
+mod journal;
 mod keyboard;
 mod library;
 mod message;
+mod output;
 mod paths;
+mod performance;
 mod placement;
 mod preferences;
+mod registry;
 mod screen;
 mod session;
 mod settings;
@@ -30,12 +35,13 @@ use std::process::ExitCode;
 
 use anyhow::Result;
 use anyhow::bail;
+use journal::Wanted;
 use message::Request;
 use text::Text;
 use windows::Win32::System::Console::ATTACH_PARENT_PROCESS;
 use windows::Win32::System::Console::AttachConsole;
 
-const USAGE: &str = "usage: vertolis launch <package> | install <file> | uninstall <package> | apps | status | stop | register | unregister | check";
+const USAGE: &str = "usage: vertolis launch <package> | install <file> | uninstall <package> | apps | journal [tag...] | status | stop | register | unregister | check";
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
@@ -78,6 +84,16 @@ async fn run() -> Result<()> {
         ["check"] if hypervisor::is_available() => return Ok(()),
         ["check"] => bail!(Text::NoVirtualization.localized()),
         ["apps"] => Request::Apps,
+        ["journal", tags @ ..] => {
+            let wanted = Wanted {
+                tags: tags.iter().map(ToString::to_string).collect(),
+                most: usize::MAX,
+                ..Wanted::default()
+            };
+            let text = client::send(&Request::JournalText(wanted)).await?;
+            print!("{}", text.as_str().unwrap_or_default());
+            return Ok(());
+        }
         ["status"] => Request::Status,
         ["stop"] => Request::Stop,
         _ => bail!(USAGE),

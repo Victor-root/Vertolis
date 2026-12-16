@@ -3,11 +3,13 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
+use std::time::Instant;
 
 use anyhow::Context;
 use anyhow::Result;
 use anyhow::anyhow;
 use anyhow::bail;
+use log::Level;
 use serde::Deserialize;
 use serde::Serialize;
 use serde_json::Value;
@@ -32,10 +34,12 @@ use tokio::time::timeout;
 use crate::app::App;
 use crate::desktop::Area;
 use crate::desktop::Pointer;
+use crate::journal;
 use crate::keyboard::Keymap;
 use crate::library::InstalledApp;
 use crate::message;
 use crate::preferences::Preferences;
+use crate::settings::Settings;
 
 const PROTOCOL: u32 = 1;
 const PORT: u32 = 7000;
@@ -43,6 +47,16 @@ const LAST_PORT: u32 = 7999;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// For what depends on the size of an app.
 const WORK_TIMEOUT: Duration = Duration::from_secs(3600);
+/// What the agent may write in the journal, beside its own tag.
+const LOG_TAGS: [&str; 7] = [
+    "frames",
+    "install",
+    "keyboard",
+    "latency",
+    "mouse",
+    "performance",
+    "window",
+];
 const TRANSFER_BUFFER: usize = 1 << 20;
 
 #[derive(Deserialize)]
@@ -59,6 +73,12 @@ enum Incoming {
     Window(WindowContent),
     Apps {
         apps: Vec<InstalledApp>,
+    },
+    /// For the journal.
+    Log {
+        tag: String,
+        level: String,
+        message: String,
     },
 }
 
@@ -145,9 +165,14 @@ async fn receive(mut reader: ReadHalf<NamedPipeServer>, pending: Pending, news: 
             Incoming::Apps { apps } => {
                 let _ = news.send(News::Apps(apps));
             }
+            Incoming::Log { tag, level, message } => {
+                let tag = LOG_TAGS.iter().find(|known| **known == tag).unwrap_or(&"agent");
+                journal::remember(tag, level.parse().unwrap_or(Level::Info), &message);
+            }
             Incoming::Hello { .. } => break,
         }
     }
+    log::warn!("the agent is gone");
     let mut pending = pending.0.borrow_mut();
     pending.disconnected = true;
     pending.senders.clear();
@@ -165,6 +190,22 @@ pub struct Agent {
 impl Agent {
     pub fn is_connected(&self) -> bool {
         !self.pending.0.borrow().disconnected
+    }
+
+    /// Measures how long Android takes to answer.
+    pub async fn ping(&self) -> Result<()> {
+        self.order(json!({"type": "ping"})).await
+    }
+
+    pub async fn use_settings(&self, settings: &Settings) -> Result<()> {
+        self.order(json!({
+            "type": "mouse",
+            "right_click_goes_back": settings.right_click_goes_back,
+            "drag_scrolls": settings.drag_scrolls,
+        }))
+        .await?;
+        self.order(json!({"type": "journal", "detailed": settings.detailed_journal}))
+            .await
     }
 
     /// Fails if the app cannot be opened.
@@ -301,6 +342,8 @@ impl Agent {
 
     async fn request_within(&self, limit: Duration, mut request: Value) -> Result<Value> {
         let (sender, receiver) = oneshot::channel();
+        let kind = request["type"].to_string();
+        let sent = Instant::now();
         {
             let mut pending = self.pending.0.borrow_mut();
             pending.last_id += 1;
@@ -308,13 +351,23 @@ impl Agent {
             let id = pending.last_id;
             pending.senders.insert(id, sender);
         }
-        timeout(limit, async {
+        let result = timeout(limit, async {
             message::write(&mut *self.writer.lock().await, &request).await?;
             receiver.await.context("Android closed the connection")?
         })
         .await
-        .context("Android does not answer")?
+        .context("Android does not answer")
+        .flatten();
+        match &result {
+            Ok(_) => log::debug!("{kind} took {:.1} ms", milliseconds(sent)),
+            Err(e) => log::warn!("{kind} failed after {:.1} ms: {e:#}", milliseconds(sent)),
+        }
+        result
     }
+}
+
+fn milliseconds(since: Instant) -> f64 {
+    since.elapsed().as_secs_f64() * 1000.0
 }
 
 fn at(pointer: Pointer, kind: &str) -> Value {

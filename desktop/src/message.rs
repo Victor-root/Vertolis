@@ -13,6 +13,8 @@ use tokio::io::AsyncReadExt;
 use tokio::io::AsyncWrite;
 use tokio::io::AsyncWriteExt;
 
+use crate::journal::Wanted;
+
 const MAX_MESSAGE: usize = 1 << 20;
 
 /// What the other programs of Vertolis ask the background program to do.
@@ -30,6 +32,12 @@ pub enum Request {
         package: String,
     },
     Apps,
+    Journal(Wanted),
+    JournalText(Wanted),
+    ForgetJournal,
+    Settings,
+    /// Replaces some of the settings.
+    ChangeSettings(serde_json::Map<String, serde_json::Value>),
     Status,
     Stop,
 }

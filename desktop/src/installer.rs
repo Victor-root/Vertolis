@@ -1,6 +1,7 @@
 //! Installs and removes apps, in a conversation with the program that asked for it.
 
 use std::path::Path;
+use std::time::Instant;
 
 use anyhow::Context;
 use anyhow::Result;
@@ -22,6 +23,9 @@ pub async fn install(
     let file = File::open(path)
         .await
         .with_context(|| format!("cannot read {}", path.display()))?;
+    let size = file.metadata().await?.len();
+    let started = Instant::now();
+    log::info!("sending {}, {} MB", path.display(), size >> 20);
     let (progress, mut steps) = tokio::sync::watch::channel(0.0);
     let mut receiving = std::pin::pin!(agent.receive(file, progress));
     let details = loop {
@@ -33,6 +37,14 @@ pub async fn install(
             }
         }
     };
+    log::info!(
+        "{} {} read in {} ms, installed: {}, problem: {}",
+        details["package"],
+        details["version"],
+        started.elapsed().as_millis(),
+        details["installed_version"],
+        details["problem"]
+    );
     let file = details["id"]
         .as_str()
         .context("Android lost the file")?
@@ -41,7 +53,9 @@ pub async fn install(
         message::write(client, &Reply::Package(details)).await?;
         // A client that goes away has not agreed.
         if message::read::<Decision>(client).await? == Decision::Install {
+            let started = Instant::now();
             agent.install(&file).await?;
+            log::info!("installed in {} ms", started.elapsed().as_millis());
         }
         Ok(())
     }

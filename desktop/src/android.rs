@@ -65,6 +65,7 @@ impl Android {
     }
 
     pub async fn handle(&mut self, request: Request) -> Result<Value> {
+        log::info!("{request:?}");
         match request {
             Request::Launch { package } => {
                 let waiting = match self.is_running() {
@@ -78,13 +79,13 @@ impl Android {
                 }
                 Ok(Value::Null)
             }
-            Request::Install { .. } | Request::Uninstall { .. } => bail!("this request needs a conversation"),
             Request::Apps => self.started().await?.agent.apps().await,
             Request::Status => Ok(json!({"running": self.is_running()})),
             Request::Stop => {
                 self.stop().await?;
                 Ok(Value::Null)
             }
+            _ => bail!("this request is not for Android"),
         }
     }
 
@@ -94,6 +95,7 @@ impl Android {
             .as_mut()
             .is_some_and(|running| running.engine.has_stopped())
         {
+            log::error!("the engine stopped by itself");
             self.running = None;
             self.session.end();
         }
@@ -137,13 +139,17 @@ impl Android {
                     last_used,
                 });
             }
-            Err(_) => self.session.end(),
+            Err(e) => {
+                log::error!("Android must start again: {e:#}");
+                self.session.end();
+            }
         }
     }
 
     async fn reconnect(&self, host_id: &str) -> Result<Agent> {
         let (agent, news) = timeout(RECONNECTION_TIMEOUT, AgentListener::new(host_id)?.accept()).await??;
-        self.session.follow(agent.clone(), news).await?;
+        let settings = Settings::load(&self.user.settings)?;
+        self.session.follow(agent.clone(), news, &settings).await?;
         Ok(agent)
     }
 
@@ -152,6 +158,8 @@ impl Android {
             bail!(Text::NoVirtualization.localized());
         }
         let settings = Settings::load(&self.user.settings)?;
+        let started = Instant::now();
+        log::info!("starting Android with {settings:?}");
         disk::create_data_disk(&self.user.data_disk, &self.installed.data_table)?;
 
         let host_id = Uuid::new_v4().to_string();
@@ -168,10 +176,11 @@ impl Android {
             status = engine.wait() => bail!(
                 "the engine stopped while Android was starting ({}), see {}",
                 status?,
-                self.user.engine_log.display()
+                self.user.journal.display()
             ),
         };
-        self.session.follow(agent.clone(), contents).await?;
+        log::info!("Android is ready after {:.1} s", started.elapsed().as_secs_f64());
+        self.session.follow(agent.clone(), contents, &settings).await?;
         Ok(Running {
             engine,
             host_id,
@@ -185,6 +194,7 @@ impl Android {
         let Some(mut running) = self.running.take() else {
             return Ok(());
         };
+        log::info!("stopping Android");
         self.session.end();
         running
             .agent
@@ -194,6 +204,7 @@ impl Android {
         timeout(STOP_TIMEOUT, running.engine.wait())
             .await
             .context("Android took too long to power off and was ended")??;
+        log::info!("Android is off");
         Ok(())
     }
 

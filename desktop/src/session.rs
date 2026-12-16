@@ -6,9 +6,11 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
+use std::time::Instant;
 
 use anyhow::Context;
 use anyhow::Result;
+use log::Level;
 use tokio::sync::Mutex;
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::watch;
@@ -23,11 +25,14 @@ use crate::app::App;
 use crate::desktop::Area;
 use crate::desktop::Desktop;
 use crate::desktop::Event;
+use crate::desktop::Pointer;
 use crate::desktop::Presentation;
 use crate::desktop::Waiting;
+use crate::journal;
 use crate::keyboard::Keymap;
 use crate::library::Library;
 use crate::preferences::Preferences;
+use crate::settings::Settings;
 
 const MAIN_DISPLAY: u32 = 0;
 const OPENING_TIMEOUT: Duration = Duration::from_secs(30);
@@ -39,6 +44,9 @@ pub struct Session {
     state: RefCell<State>,
     /// Known as soon as the engine has a window, long before Android runs.
     keyboard: Cell<Option<isize>>,
+    /// The mouse since the last line about it: how many moves, and what it holds.
+    moves: Cell<u32>,
+    keys: Cell<u16>,
     /// Signals each change of the app in front.
     changed: watch::Sender<()>,
 }
@@ -64,6 +72,8 @@ impl Session {
             library: Mutex::new(library),
             state: RefCell::default(),
             keyboard: Cell::default(),
+            moves: Cell::default(),
+            keys: Cell::default(),
             changed: watch::Sender::default(),
         }
     }
@@ -81,8 +91,16 @@ impl Session {
     }
 
     /// Prepares an agent that has just started and shows its apps from now on.
-    pub async fn follow(self: &Rc<Self>, agent: Agent, mut news: UnboundedReceiver<News>) -> Result<()> {
-        agent.configure(&Preferences::current()).await?;
+    pub async fn follow(
+        self: &Rc<Self>,
+        agent: Agent,
+        mut news: UnboundedReceiver<News>,
+        settings: &Settings,
+    ) -> Result<()> {
+        let preferences = Preferences::current();
+        log::info!("Android follows {preferences:?}");
+        agent.configure(&preferences).await?;
+        agent.use_settings(settings).await?;
         if let Some(layout) = self.keyboard.get() {
             agent.use_keyboard(&Keymap::of(layout)).await?;
         }
@@ -145,6 +163,7 @@ impl Session {
             .agent
             .clone()
             .context("Android is not running")?;
+        let started = Instant::now();
         let app = agent.describe(package).await?;
         let area = self.present(MAIN_DISPLAY, app).await;
         let opened = async {
@@ -159,6 +178,7 @@ impl Session {
             )
             .await
             .context("the app does not open")??;
+            log::info!("{package} opened in {} ms", started.elapsed().as_millis());
             Ok(())
         }
         .await;
@@ -170,6 +190,8 @@ impl Session {
 
     async fn update(&self, content: WindowContent) {
         let WindowContent { display, app, task } = content;
+        let package = app.as_ref().map(|app| app.package.as_str());
+        log::info!("display {display} shows {package:?}, task {task:?}");
         // The last messages of an Android that stops are of no use.
         if self.state.borrow().agent.is_none() {
             return;
@@ -207,6 +229,7 @@ impl Session {
             .area
             .replace(area);
         if known != Some(area) {
+            log::info!("display {display} gets {area:?}");
             agent.resize(display, area).await?;
         }
         Ok(())
@@ -223,9 +246,59 @@ impl Session {
                         self.desktop.ready_to_end();
                     }
                     // Android may be stopping, the window then goes away with it.
-                    event => drop(self.relay(event).await),
+                    event => {
+                        if let Err(e) = self.relay(event).await {
+                            log::warn!("lost: {e:#}");
+                        }
+                    }
                 }
             }
+        }
+    }
+
+    /// An Android that starts later reads the settings by itself.
+    pub async fn use_settings(&self, settings: &Settings) -> Result<()> {
+        let agent = self.state.borrow().agent.clone();
+        match agent {
+            Some(agent) => agent.use_settings(settings).await,
+            None => Ok(()),
+        }
+    }
+
+    /// Never says what the user types.
+    fn describe(&self, event: &Event, agent: &Agent) {
+        if !journal::is_detailed() {
+            return;
+        }
+        match event {
+            Event::Pointer(pointer) => {
+                let moves = self.moves.get() + 1;
+                if self.keys.replace(pointer.keys) == pointer.keys {
+                    self.moves.set(moves);
+                    return;
+                }
+                self.moves.set(0);
+                let Pointer { x, y, keys, .. } = pointer;
+                let text = format!("buttons {keys:#x} at {x},{y} after {moves} moves");
+                journal::remember("mouse", Level::Debug, &text);
+                let agent = agent.clone();
+                spawn_local(async move { agent.ping().await });
+            }
+            Event::Wheel { movement, .. } => {
+                journal::remember("mouse", Level::Debug, &format!("wheel {movement:?}"));
+            }
+            Event::Text(text) => {
+                let count = text.chars().count();
+                journal::remember(
+                    "keyboard",
+                    Level::Debug,
+                    &format!("{count} characters without a key"),
+                );
+            }
+            Event::KeyboardChanged(layout) => {
+                journal::remember("keyboard", Level::Info, &format!("layout {layout:#x}"));
+            }
+            event => log::info!("{event:?}"),
         }
     }
 
@@ -236,6 +309,7 @@ impl Session {
         let Some(agent) = self.state.borrow().agent.clone() else {
             return Ok(());
         };
+        self.describe(&event, &agent);
         match event {
             Event::Resized { display, area } => self.resize(&agent, display, area).await?,
             Event::CloseRequested { display } => {

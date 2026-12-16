@@ -1,4 +1,3 @@
-use std::fs::File;
 use std::process::ExitStatus;
 use std::process::Stdio;
 
@@ -17,8 +16,10 @@ use windows::Win32::System::JobObjects::SetInformationJobObject;
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 use windows::core::PCWSTR;
 
+use crate::output;
 use crate::paths::Installed;
 use crate::paths::User;
+use crate::performance::Measures;
 use crate::screen::Screen;
 use crate::settings::Settings;
 
@@ -28,7 +29,7 @@ const GUEST_CID: &str = "3";
 const SERIAL_PORTS: std::ops::RangeInclusive<u32> = 1..=20;
 /// Android writes its log to this one.
 const LOG_PORT: u32 = 3;
-const LOG_LEVEL: &str = "warn,devices::virtio::input=off";
+const LOG_LEVEL: &str = "warn";
 const KERNEL_PARAMETERS: &str = "audit=1 panic=-1 8250.nr_uarts=1 binder.impl=rust cma=0 \
     firmware_class.path=/first_stage_ramdisk/system/etc/firmware/ loop.max_part=7 init=/init bootconfig";
 const GPU: &str = "backend=gfxstream,context-types=gfxstream-vulkan:gfxstream-composer,egl=false,gles=false,\
@@ -42,6 +43,7 @@ const SOFTWARE_VULKAN: &str = "renderer-features=VulkanAllocateHostMemory:enable
 pub struct Engine {
     process: Child,
     _job: Job,
+    _measures: Option<Measures>,
 }
 
 impl Engine {
@@ -61,7 +63,8 @@ impl Engine {
             "{GPU},displays=[[mode=windowed[{width},{height}],dpi=[160,160],refresh-rate={refresh_rate}]]"
         );
         let cpus = std::thread::available_parallelism().map_or(1, |n| n.get().min(MAX_CPUS));
-        let log = File::create(&user.engine_log)?;
+        let (output, engine_output) = std::io::pipe()?;
+        let android_log = format!(r"\\.\pipe\vertolis-log-{host_id}");
 
         let mut command = Command::new(&installed.engine);
         command
@@ -87,9 +90,7 @@ impl Engine {
             .args(["-p", KERNEL_PARAMETERS]);
         for port in SERIAL_PORTS {
             let output = match port {
-                LOG_PORT if settings.android_log => {
-                    format!("type=file,path={}", user.android_log.display())
-                }
+                LOG_PORT => format!("type=namedpipe,path={android_log}"),
                 _ => "type=sink".into(),
             };
             command.args([
@@ -108,8 +109,8 @@ impl Engine {
             .arg(&installed.kernel)
             .env(WINDOW_OWNER, window_owner.to_string())
             .stdin(Stdio::null())
-            .stdout(log.try_clone()?)
-            .stderr(log)
+            .stdout(engine_output.try_clone()?)
+            .stderr(engine_output)
             .creation_flags(CREATE_NO_WINDOW.0)
             .kill_on_drop(true);
 
@@ -118,7 +119,14 @@ impl Engine {
             .spawn()
             .with_context(|| format!("cannot start {}", installed.engine.display()))?;
         job.assign(&process)?;
-        Ok(Self { process, _job: job })
+        output::follow_engine(output);
+        output::follow_android(android_log);
+        let measures = process.id().map(Measures::start);
+        Ok(Self {
+            process,
+            _job: job,
+            _measures: measures,
+        })
     }
 
     /// Completes when Android powers off or the engine fails.

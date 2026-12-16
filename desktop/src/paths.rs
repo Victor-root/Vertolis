@@ -41,8 +41,7 @@ pub fn setup_program() -> Result<PathBuf> {
 pub struct User {
     pub settings: PathBuf,
     pub data_disk: PathBuf,
-    pub engine_log: PathBuf,
-    pub android_log: PathBuf,
+    pub journal: PathBuf,
     pub windows: PathBuf,
     pub icons: PathBuf,
     pub library: PathBuf,
@@ -56,8 +55,7 @@ impl User {
         Ok(Self {
             settings: root.join("settings.json"),
             data_disk: root.join("data.img"),
-            engine_log: root.join("engine.log"),
-            android_log: root.join("android.log"),
+            journal: root.join("journal.log"),
             windows: root.join("windows.json"),
             icons: root.join("icons"),
             library: root.join("library.json"),

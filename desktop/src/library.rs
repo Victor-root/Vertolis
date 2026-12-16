@@ -96,6 +96,12 @@ impl Library {
     }
 
     async fn add(&mut self, app: &InstalledApp, agent: &Agent) -> Result<()> {
+        log::info!(
+            "{} {} is installed, {} MB",
+            app.package,
+            app.version,
+            app.size >> 20
+        );
         let details = agent.describe(&app.package).await?;
         let icon = details.save_icon(&self.icons)?;
         let previous = self.entries.get(&app.package).cloned();
@@ -149,6 +155,7 @@ impl Library {
 
     fn remove(&mut self, package: &str) -> Result<()> {
         if let Some(entry) = self.entries.get(package) {
+            log::info!("{package} is gone");
             delete(&entry.shortcut)?;
             shell::unregister_uninstaller(package)?;
             delete(&self.icons.join(format!("{package}.ico")))?;

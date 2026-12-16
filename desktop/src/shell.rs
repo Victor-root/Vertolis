@@ -19,10 +19,8 @@ use windows::Win32::System::Com::STGM_READ;
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::Win32::System::Registry::REG_DWORD;
 use windows::Win32::System::Registry::REG_SZ;
-use windows::Win32::System::Registry::RRF_RT_REG_SZ;
 use windows::Win32::System::Registry::RegDeleteKeyValueW;
 use windows::Win32::System::Registry::RegDeleteTreeW;
-use windows::Win32::System::Registry::RegGetValueW;
 use windows::Win32::System::Registry::RegSetKeyValueW;
 use windows::Win32::UI::Shell::FOLDERID_Programs;
 use windows::Win32::UI::Shell::IShellLinkW;
@@ -44,6 +42,7 @@ use windows::core::PCWSTR;
 use windows::core::w;
 
 use crate::paths;
+use crate::registry;
 use crate::text::Text;
 
 const MAX_ARGUMENTS: usize = 512;
@@ -200,7 +199,7 @@ pub fn unregister_file_types() -> Result<()> {
     delete_key(&format!(r"{CLASSES}\{FILE_TYPE}"))?;
     for extension in FILE_EXTENSIONS {
         let key = format!(r"{CLASSES}\{extension}");
-        if text(&key, "").as_deref() == Some(FILE_TYPE) {
+        if registry::text(HKEY_CURRENT_USER, &key, "").as_deref() == Some(FILE_TYPE) {
             delete_value(&key, "")?;
         }
         delete_value(&format!(r"{key}\OpenWithProgids"), FILE_TYPE)?;
@@ -241,28 +240,6 @@ fn unless_missing(result: WIN32_ERROR) -> Result<()> {
         ERROR_FILE_NOT_FOUND => Ok(()),
         result => Ok(result.ok()?),
     }
-}
-
-/// Only for short texts.
-fn text(key: &str, name: &str) -> Option<String> {
-    let mut value = [0u16; 64];
-    let mut size = size_of_val(&value) as u32;
-    // SAFETY: the strings outlive the call, and the buffer has the size that is passed.
-    unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            &HSTRING::from(key),
-            &HSTRING::from(name),
-            RRF_RT_REG_SZ,
-            None,
-            Some(value.as_mut_ptr().cast()),
-            Some(&mut size),
-        )
-    }
-    .ok()
-    .ok()?;
-    let length = (size as usize / size_of::<u16>()).saturating_sub(1);
-    Some(String::from_utf16_lossy(&value[..length]))
 }
 
 fn set_text(key: &str, name: &str, value: &str) -> Result<()> {

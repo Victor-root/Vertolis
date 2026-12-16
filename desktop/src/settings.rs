@@ -6,18 +6,25 @@ use std::time::Duration;
 use anyhow::Context;
 use anyhow::Result;
 use serde::Deserialize;
+use serde::Serialize;
+use serde_json::Map;
+use serde_json::Value;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     pub memory_mib: u32,
     /// Keeps Android on without any open app, to receive notifications.
     pub keep_running: bool,
     pub idle_minutes: u64,
+    pub right_click_goes_back: bool,
+    /// Holding the left button moves the content of an app, as a finger does.
+    pub drag_scrolls: bool,
     /// Vulkan driver manifest to use instead of the graphics card, for machines without one.
     pub software_vulkan: Option<PathBuf>,
-    /// Writes the log of Android next to the one of the engine, to look into a problem.
-    pub android_log: bool,
+    /// Keeps everything in the journal, to look into a problem.
+    #[serde(alias = "android_log")]
+    pub detailed_journal: bool,
 }
 
 impl Default for Settings {
@@ -26,8 +33,10 @@ impl Default for Settings {
             memory_mib: 2048,
             keep_running: false,
             idle_minutes: 10,
+            right_click_goes_back: true,
+            drag_scrolls: true,
             software_vulkan: None,
-            android_log: false,
+            detailed_journal: false,
         }
     }
 }
@@ -39,6 +48,20 @@ impl Settings {
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(e).with_context(|| format!("cannot read {}", path.display())),
         }
+    }
+
+    /// The same settings with some of them replaced. Wrong names and values are refused.
+    pub fn with(&self, changes: Map<String, Value>) -> Result<Self> {
+        let mut settings = serde_json::to_value(self)?;
+        for (name, value) in changes {
+            settings[name] = value;
+        }
+        Ok(serde_json::from_value(settings)?)
+    }
+
+    pub fn save(&self, path: &Path) -> Result<()> {
+        std::fs::write(path, serde_json::to_vec_pretty(self)?)
+            .with_context(|| format!("cannot write {}", path.display()))
     }
 
     /// How long Android stays on once every app is closed, or `None` to never stop it.
@@ -56,6 +79,15 @@ mod tests {
         let settings: Settings = serde_json::from_str(r#"{"memory_mib": 3072}"#).unwrap();
         assert_eq!(settings.memory_mib, 3072);
         assert_eq!(settings.idle_timeout(), Some(Duration::from_secs(600)));
+    }
+
+    #[test]
+    fn only_known_settings_can_change() {
+        let change =
+            |name: &str, value: Value| Settings::default().with(Map::from_iter([(name.into(), value)]));
+        assert!(!change("drag_scrolls", false.into()).unwrap().drag_scrolls);
+        assert!(change("drag_scrolls", "no".into()).is_err());
+        assert!(change("unknown", true.into()).is_err());
     }
 
     #[test]
