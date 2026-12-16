@@ -9,14 +9,10 @@ import android.app.TaskStackListener
 import android.content.Context
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.graphics.Rect
-import android.graphics.drawable.Drawable
 import android.hardware.display.DisplayManager
 import android.os.Handler
 import android.os.HandlerThread
-import android.util.Base64
 import android.util.DisplayMetrics
 import android.view.SurfaceControl
 import android.view.WindowManagerGlobal
@@ -24,11 +20,9 @@ import android.window.DisplayAreaInfo
 import android.window.DisplayAreaOrganizer
 import android.window.WindowContainerToken
 import android.window.WindowContainerTransaction
-import java.io.ByteArrayOutputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.math.min
-import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -171,26 +165,17 @@ class DesktopWindows(private val context: Context) {
     fun describe(packageName: String): JSONObject {
         val packages = context.packageManager
         val app = packages.getApplicationInfo(packageName, PackageManager.ApplicationInfoFlags.of(0))
-        val icon = packages.getApplicationIcon(app)
         return JSONObject()
             .put("package", packageName)
             .put("label", packages.getApplicationLabel(app))
             .put("portrait", isPortraitOnly(packageName))
-            .put("icons", JSONArray(ICON_SIZES.map { Base64.encodeToString(png(icon, it), Base64.NO_WRAP) }))
+            .put("icons", AppIcon.encode(packages.getApplicationIcon(app)))
     }
 
     private fun isPortraitOnly(packageName: String): Boolean {
         val packages = context.packageManager
         val main = packages.getLaunchIntentForPackage(packageName)?.component ?: return false
         return packages.getActivityInfo(main, PackageManager.ComponentInfoFlags.of(0)).screenOrientation in PORTRAIT
-    }
-
-    /** Drawn again for each size, which is sharper than scaling one picture. */
-    private fun png(icon: Drawable, size: Int): ByteArray {
-        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        icon.setBounds(0, 0, size, size)
-        icon.draw(Canvas(bitmap))
-        return ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
     }
 
     private companion object {
@@ -201,8 +186,6 @@ class DesktopWindows(private val context: Context) {
         const val RESIZE_TIMEOUT_S = 10L
         const val MAX_TASKS = 100
 
-        /** What Windows shows in title bars, the taskbar and the Start menu at its usual scales. */
-        val ICON_SIZES = listOf(16, 20, 24, 32, 40, 48, 64, 256)
         val PORTRAIT = setOf(
             ActivityInfo.SCREEN_ORIENTATION_PORTRAIT,
             ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT,

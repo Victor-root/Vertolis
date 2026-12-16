@@ -8,10 +8,16 @@ import android.os.PowerManager
 import org.json.JSONArray
 import org.json.JSONObject
 
-class RequestHandler(private val context: Context, private val windows: DesktopWindows) {
+class RequestHandler(
+    private val context: Context,
+    private val windows: DesktopWindows,
+    private val store: AppStore,
+) {
 
     private val pointer = Pointer()
     private val preferences = Preferences(context)
+
+    fun takesTime(request: JSONObject) = request.getString("type") in SLOW_REQUESTS
 
     fun handle(request: JSONObject): Any =
         when (val type = request.getString("type")) {
@@ -52,6 +58,10 @@ class RequestHandler(private val context: Context, private val windows: DesktopW
                     request.getDouble("vertical").toFloat(),
                 )
             }
+            "receive" -> store.receive(request.getInt("port"), request.getLong("size"))
+            "install" -> done { store.install(request.getString("file")) }
+            "discard" -> done { store.discard(request.getString("file")) }
+            "uninstall" -> done { store.uninstall(request.getString("package")) }
             "shutdown" -> shutdown()
             else -> throw IllegalArgumentException("unknown request $type")
         }
@@ -103,5 +113,9 @@ class RequestHandler(private val context: Context, private val windows: DesktopW
         PowerManager::class.java
             .getMethod("shutdown", Boolean::class.java, String::class.java, Boolean::class.java)
             .invoke(context.getSystemService(PowerManager::class.java), false, "vertolis", false)
+    }
+
+    private companion object {
+        val SLOW_REQUESTS = setOf("receive", "install", "discard", "uninstall")
     }
 }

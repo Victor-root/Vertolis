@@ -13,7 +13,8 @@ class AgentApplication : Application() {
         thread(name = "host-connection") {
             val users = getSystemService(UserManager::class.java)
             while (!users.isUserUnlocked) Thread.sleep(UNLOCK_POLL_MS)
-            HostConnection(RequestHandler(this, windows), windows).run()
+            val store = AppStore(this)
+            HostConnection(RequestHandler(this, windows, store), windows, store).run()
         }
     }
 
