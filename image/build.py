@@ -64,6 +64,8 @@ REMOVED_FROM_VENDOR = (
 )
 # The agent takes its place as home screen, an empty one that the desktop never shows.
 REMOVED_FROM_SYSTEM_EXT = ("priv-app/Launcher3QuickStep",)
+# The agent is the only input method, so that no virtual keyboard can ever appear.
+REMOVED_FROM_PRODUCT = ("app/LatinIME",)
 
 AGENT_APK = HERE.parent / "agent/build/outputs/apk/release/agent-release-unsigned.apk"
 # Apps signed with the platform key may open the vsock connection to the desktop program.
@@ -302,11 +304,12 @@ def remove(tree, patterns):
 
 
 def customize(partitions, gpu_driver, build_tools, work):
-    system, system_ext, vendor, odm = (
-        unpack(partitions, name, work) for name in ("system", "system_ext", "vendor", "odm")
+    system, system_ext, product, vendor, odm = (
+        unpack(partitions, name, work) for name in ("system", "system_ext", "product", "vendor", "odm")
     )
     remove(vendor, REMOVED_FROM_VENDOR)
     remove(system_ext, REMOVED_FROM_SYSTEM_EXT)
+    remove(product, REMOVED_FROM_PRODUCT)
     framework = system / "system/framework/framework-res.apk"
     agent = sign(build_tools, AGENT_APK, work / "VertolisAgent.apk")
     added = {
@@ -334,11 +337,13 @@ def customize(partitions, gpu_driver, build_tools, work):
     contexts.write_text(
         (system / "system/etc/selinux/plat_file_contexts").read_text()
         + (system_ext / "etc/selinux/system_ext_file_contexts").read_text()
+        + (product / "etc/selinux/product_file_contexts").read_text()
         + (vendor / "etc/selinux/vendor_file_contexts").read_text()
         + (odm / "etc/selinux/odm_file_contexts").read_text()
         + "".join(f"/vendor/{re.escape(name)} {GPU_DRIVER_LABEL}\n" for name in gpu_driver)
     )
     repack(partitions, "system_ext", system_ext, contexts)
+    repack(partitions, "product", product, contexts)
     repack(partitions, "vendor", vendor, contexts)
     repack(partitions, "odm", odm, contexts)
 
