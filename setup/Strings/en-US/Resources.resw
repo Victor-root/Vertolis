@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="InstallTitle" xml:space="preserve">
+    <value>Install an Android app</value>
+  </data>
+  <data name="UninstallTitle" xml:space="preserve">
+    <value>Uninstall an Android app</value>
+  </data>
+  <data name="StartingAndroid" xml:space="preserve">
+    <value>Starting Android…</value>
+  </data>
+  <data name="ReadingFile" xml:space="preserve">
+    <value>Checking the file…</value>
+  </data>
+  <data name="Installing" xml:space="preserve">
+    <value>Installing…</value>
+  </data>
+  <data name="Uninstalling" xml:space="preserve">
+    <value>Uninstalling…</value>
+  </data>
+  <data name="Version" xml:space="preserve">
+    <value>Version {0}</value>
+  </data>
+  <data name="VersionChange" xml:space="preserve">
+    <value>Version {0} is installed, this file has version {1}</value>
+  </data>
+  <data name="Permissions" xml:space="preserve">
+    <value>Permissions the app may ask for ({0})</value>
+  </data>
+  <data name="Installed" xml:space="preserve">
+    <value>The app is installed</value>
+  </data>
+  <data name="InStartMenu" xml:space="preserve">
+    <value>It is now in the Start menu.</value>
+  </data>
+  <data name="UninstallQuestion" xml:space="preserve">
+    <value>Uninstall this app?</value>
+  </data>
+  <data name="DataIsLost" xml:space="preserve">
+    <value>Its data will be deleted too.</value>
+  </data>
+  <data name="CannotInstall" xml:space="preserve">
+    <value>This app cannot be installed</value>
+  </data>
+  <data name="Failed" xml:space="preserve">
+    <value>Something went wrong</value>
+  </data>
+  <data name="Problem_processor" xml:space="preserve">
+    <value>It is made only for the ARM processors of phones, and this computer has another kind of processor.</value>
+  </data>
+  <data name="Problem_android_version" xml:space="preserve">
+    <value>It needs a newer version of Android.</value>
+  </data>
+  <data name="Problem_signature" xml:space="preserve">
+    <value>The installed version comes from another publisher. It must be uninstalled first, which deletes its data.</value>
+  </data>
+  <data name="Problem_older" xml:space="preserve">
+    <value>A newer version is already installed.</value>
+  </data>
+  <data name="Install" xml:space="preserve">
+    <value>Install</value>
+  </data>
+  <data name="Update" xml:space="preserve">
+    <value>Update</value>
+  </data>
+  <data name="Uninstall" xml:space="preserve">
+    <value>Uninstall</value>
+  </data>
+  <data name="Open" xml:space="preserve">
+    <value>Open</value>
+  </data>
+  <data name="Close" xml:space="preserve">
+    <value>Close</value>
+  </data>
+  <data name="Cancel" xml:space="preserve">
+    <value>Cancel</value>
+  </data>
+  <data name="SameVersion" xml:space="preserve">
+    <value>Version {0} is already installed</value>
+  </data>
+  <data name="Reinstall" xml:space="preserve">
+    <value>Reinstall</value>
+  </data>
+</root>

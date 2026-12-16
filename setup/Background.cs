@@ -1,0 +1,75 @@
+using System.Buffers.Binary;
+using System.Diagnostics;
+using System.IO.Pipes;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace Vertolis.Setup;
+
+/// <summary>A conversation with the background program, which starts it if needed.</summary>
+internal sealed class Background : IAsyncDisposable
+{
+    private const int MaxMessage = 1 << 20;
+    private const int ConnectAttempts = 50;
+    private static readonly TimeSpan ConnectPause = TimeSpan.FromMilliseconds(100);
+
+    private readonly NamedPipeClientStream pipe;
+
+    private Background(NamedPipeClientStream pipe) => this.pipe = pipe;
+
+    public static async Task<Background> ConnectAsync()
+    {
+        var pipe = new NamedPipeClientStream(
+            ".", $"vertolis-{Environment.UserName}", PipeDirection.InOut, PipeOptions.Asynchronous);
+        for (var attempt = 0; attempt < ConnectAttempts; attempt++)
+        {
+            try
+            {
+                await pipe.ConnectAsync((int)ConnectPause.TotalMilliseconds);
+                return new Background(pipe);
+            }
+            catch (TimeoutException) when (attempt == 0)
+            {
+                StartProgram("background");
+            }
+            catch (TimeoutException)
+            {
+            }
+        }
+        throw new TimeoutException("the background program does not answer");
+    }
+
+    /// <summary>Opens an installed app, without waiting for it.</summary>
+    public static void Launch(string package) => StartProgram("launch", package);
+
+    public async Task SendAsync(JsonNode message)
+    {
+        var body = JsonSerializer.SerializeToUtf8Bytes(message, Json.Default.JsonNode);
+        var frame = new byte[sizeof(uint) + body.Length];
+        BinaryPrimitives.WriteUInt32LittleEndian(frame, (uint)body.Length);
+        body.CopyTo(frame, sizeof(uint));
+        await pipe.WriteAsync(frame);
+    }
+
+    public async Task<JsonObject> ReceiveAsync()
+    {
+        var header = new byte[sizeof(uint)];
+        await pipe.ReadExactlyAsync(header);
+        var length = BinaryPrimitives.ReadUInt32LittleEndian(header);
+        if (length > MaxMessage)
+        {
+            throw new InvalidDataException("message is too long");
+        }
+        var body = new byte[length];
+        await pipe.ReadExactlyAsync(body);
+        return JsonNode.Parse(body)!.AsObject();
+    }
+
+    public ValueTask DisposeAsync() => pipe.DisposeAsync();
+
+    private static void StartProgram(params string[] arguments)
+    {
+        var program = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "vertolis.exe"));
+        using var _ = Process.Start(new ProcessStartInfo(program, arguments) { CreateNoWindow = true });
+    }
+}

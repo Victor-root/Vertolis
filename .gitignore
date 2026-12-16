@@ -8,3 +8,5 @@
 /agent/hidden-api/build/
 /agent/local.properties
 /desktop/target/
+/setup/bin/
+/setup/obj/
