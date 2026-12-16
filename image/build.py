@@ -67,6 +67,9 @@ REMOVED_FROM_SYSTEM_EXT = ("priv-app/Launcher3QuickStep",)
 # The agent is the only input method, so that no virtual keyboard can ever appear.
 REMOVED_FROM_PRODUCT = ("app/LatinIME",)
 
+# Google's image announces ARM apps without the translator that they need.
+UNSUPPORTED_PROCESSOR = ",arm64-v8a"
+
 AGENT_APK = HERE.parent / "agent/build/outputs/apk/release/agent-release-unsigned.apk"
 # Apps signed with the platform key may open the vsock connection to the desktop program.
 AGENT_POLICY = (
@@ -272,6 +275,14 @@ def mark_as_new_build(properties, added):
     properties.write_text(text)
 
 
+def refuse_arm_apps(*property_files):
+    for path in property_files:
+        text = path.read_text()
+        if UNSUPPORTED_PROCESSOR not in text:
+            sys.exit(f"{path.name} does not announce ARM apps any more, the base image changed")
+        path.write_text(text.replace(UNSUPPORTED_PROCESSOR, ""))
+
+
 def write_keys(generic, target):
     """Makes Escape go back, as there is no navigation bar. Recent apps ignore it as a mere fallback."""
     text, count = re.subn(r"^(key 1\s+)ESCAPE$", r"\1BACK", generic.read_text(), flags=re.M)
@@ -315,6 +326,7 @@ def customize(partitions, gpu_driver, build_tools, work):
     added = {
         **gpu_driver,
         "overlay/VertolisFramework.apk": build_overlay(build_tools, framework, "framework", work),
+        "overlay/VertolisSettings.apk": build_overlay(build_tools, framework, "settings", work),
         "overlay/VertolisSystemUi.apk": build_overlay(build_tools, framework, "systemui", work),
         "app/VertolisAgent/VertolisAgent.apk": agent,
         ENGINE_KEYS: write_keys(system / GENERIC_KEYS, work / "keyboard.kl"),
@@ -324,6 +336,7 @@ def customize(partitions, gpu_driver, build_tools, work):
         shutil.copyfile(source, vendor / name)
         os.chown(vendor / name, 0, 0)
         os.chmod(vendor / name, 0o644)
+    refuse_arm_apps(vendor / "build.prop", odm / "etc/build.prop")
     mark_as_new_build(vendor / "build.prop", added)
     with open(vendor / "build.prop", "a") as properties:
         # Keeps the network card under the name that Android's Ethernet service looks for.
