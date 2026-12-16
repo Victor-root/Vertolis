@@ -1,7 +1,6 @@
 package org.vertolis.agent
 
 import android.app.ActivityOptions
-import android.app.UiModeManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -11,14 +10,20 @@ import org.json.JSONObject
 
 class RequestHandler(private val context: Context, private val windows: DesktopWindows) {
 
-    private val pointer = Pointer(context)
+    private val pointer = Pointer()
+    private val preferences = Preferences(context)
 
     fun handle(request: JSONObject): Any =
         when (val type = request.getString("type")) {
             "apps" -> apps()
             "describe" -> describe(request.getString("package"))
             "launch" -> launch(request.getString("package"), request.getInt("display"))
-            "theme" -> useTheme(request.getBoolean("dark"))
+            "configure" -> done { configure(request) }
+            "keyboard" -> done {
+                Keymap.current = Keymap(request)
+                preferences.useKeyboard(request.getString("language"))
+            }
+            "type" -> done { KeyboardService.instance?.typeLater(request.getString("text")) }
             "resize" -> done {
                 windows.resize(
                     request.getInt("display"),
@@ -28,11 +33,21 @@ class RequestHandler(private val context: Context, private val windows: DesktopW
                 )
             }
             "close" -> done { windows.close(request.getInt("task")) }
+            "pointer" -> done {
+                val (display, x, y) = position(request)
+                if (request.getBoolean("inside")) {
+                    pointer.move(display, x.toFloat(), y.toFloat(), request.getInt("keys"))
+                } else {
+                    pointer.leave(display, x.toFloat(), y.toFloat())
+                }
+            }
             "scroll" -> done {
+                val (display, x, y) = position(request)
                 pointer.scroll(
-                    request.getInt("display"),
-                    request.getInt("x").toFloat(),
-                    request.getInt("y").toFloat(),
+                    display,
+                    x.toFloat(),
+                    y.toFloat(),
+                    request.getInt("keys"),
                     request.getDouble("horizontal").toFloat(),
                     request.getDouble("vertical").toFloat(),
                 )
@@ -73,10 +88,15 @@ class RequestHandler(private val context: Context, private val windows: DesktopW
         context.packageManager.getLaunchIntentForPackage(packageName)
             ?: throw IllegalArgumentException("$packageName is not installed or cannot be opened")
 
-    private fun useTheme(dark: Boolean) = done {
-        context.getSystemService(UiModeManager::class.java).nightMode =
-            if (dark) UiModeManager.MODE_NIGHT_YES else UiModeManager.MODE_NIGHT_NO
+    private fun configure(request: JSONObject) {
+        preferences.useOwnInputMethod()
+        preferences.useTheme(request.getBoolean("dark"))
+        preferences.useLanguages(request.getJSONArray("languages").let { List(it.length(), it::getString) })
+        preferences.useTimeZone(request.getString("time_zone"), request.getString("region"))
     }
+
+    private fun position(request: JSONObject) =
+        Triple(request.getInt("display"), request.getInt("x"), request.getInt("y"))
 
     /** `PowerManager.shutdown` is not in the public SDK. */
     private fun shutdown() = done {

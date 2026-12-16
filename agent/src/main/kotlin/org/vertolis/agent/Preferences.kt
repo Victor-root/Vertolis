@@ -1,0 +1,67 @@
+package org.vertolis.agent
+
+import android.app.AlarmManager
+import android.app.UiModeManager
+import android.content.ComponentName
+import android.content.Context
+import android.hardware.input.InputDeviceIdentifier
+import android.hardware.input.InputManager
+import android.hardware.input.InputManagerGlobal
+import android.hardware.input.KeyboardLayout
+import android.icu.util.TimeZone
+import android.os.LocaleList
+import android.provider.Settings
+import android.view.InputDevice
+import com.android.internal.app.LocalePicker
+import java.util.Locale
+
+/** Makes Android follow the choices of the user on the desktop. */
+class Preferences(private val context: Context) {
+
+    /** Android does not choose by itself an input method that has no languages. */
+    fun useOwnInputMethod() {
+        val name = ComponentName(context, KeyboardService::class.java).flattenToShortString()
+        Settings.Secure.putString(context.contentResolver, Settings.Secure.ENABLED_INPUT_METHODS, name)
+        Settings.Secure.putString(context.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD, name)
+    }
+
+    fun useTheme(dark: Boolean) {
+        context.getSystemService(UiModeManager::class.java).nightMode =
+            if (dark) UiModeManager.MODE_NIGHT_YES else UiModeManager.MODE_NIGHT_NO
+    }
+
+    fun useLanguages(languages: List<String>) {
+        val locales = LocaleList(*languages.map(Locale::forLanguageTag).toTypedArray())
+        if (!locales.isEmpty && locales != LocaleList.getDefault()) LocalePicker.updateLocales(locales)
+    }
+
+    /** Windows has its own names for time zones, which may differ from one region to the next. */
+    fun useTimeZone(windowsName: String, region: String) {
+        val zone = TimeZone.getIDForWindowsID(windowsName, region) ?: return
+        Settings.Global.putInt(context.contentResolver, Settings.Global.AUTO_TIME_ZONE, 0)
+        if (zone != TimeZone.getDefault().id) context.getSystemService(AlarmManager::class.java).setTimeZone(zone)
+    }
+
+    /** The closest layout of Android, for shortcuts and for the apps that read the keys themselves. */
+    fun useKeyboard(language: String) {
+        val locale = Locale.forLanguageTag(language)
+        val inputs = context.getSystemService(InputManager::class.java)
+        val layouts = (LAYOUTS.invoke(inputs) as Array<*>).filterIsInstance<KeyboardLayout>()
+            .associateWith { layout -> List(layout.locales.size()) { layout.locales[it] } }
+        val closest = layouts.entries.firstOrNull { locale in it.value }
+            ?: layouts.entries.firstOrNull { (_, locales) -> locales.any { it.language == locale.language } }
+            ?: return
+        for (id in InputDevice.getDeviceIds()) {
+            val keyboard = InputDevice.getDevice(id) ?: continue
+            if (keyboard.isVirtual || keyboard.keyboardType != InputDevice.KEYBOARD_TYPE_ALPHABETIC) continue
+            val device = IDENTIFIER.invoke(keyboard) as InputDeviceIdentifier
+            InputManagerGlobal.getInstance().setKeyboardLayoutOverrideForInputDevice(device, closest.key.descriptor)
+        }
+    }
+
+    private companion object {
+        // These methods are not in the public SDK.
+        val LAYOUTS = InputManager::class.java.getMethod("getKeyboardLayouts")
+        val IDENTIFIER = InputDevice::class.java.getMethod("getIdentifier")
+    }
+}
