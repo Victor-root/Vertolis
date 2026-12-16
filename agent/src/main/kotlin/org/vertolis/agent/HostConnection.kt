@@ -8,6 +8,7 @@ import java.io.EOFException
 import java.io.FileDescriptor
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
 import java.lang.reflect.InvocationTargetException
 import java.net.SocketAddress
 import java.nio.ByteBuffer
@@ -19,7 +20,7 @@ import org.json.JSONObject
  *
  * Each message is a little endian 32 bit length followed by a JSON object in UTF-8.
  */
-class HostConnection(private val handler: RequestHandler) {
+class HostConnection(private val handler: RequestHandler, private val windows: DesktopWindows) {
 
     fun run() {
         while (true) {
@@ -39,6 +40,7 @@ class HostConnection(private val handler: RequestHandler) {
             val input = DataInputStream(FileInputStream(socket))
             val output = FileOutputStream(socket)
             send(output, JSONObject().put("type", "hello").put("protocol", PROTOCOL))
+            windows.listen { event -> sendEvent(output, event) }
             while (true) {
                 val request = receive(input)
                 val response = JSONObject().put("type", "response").put("id", request.getLong("id"))
@@ -67,7 +69,16 @@ class HostConnection(private val handler: RequestHandler) {
     private fun send(output: FileOutputStream, message: JSONObject) {
         val body = message.toString().toByteArray(Charsets.UTF_8)
         val frame = ByteBuffer.allocate(Int.SIZE_BYTES + body.size).order(ByteOrder.LITTLE_ENDIAN)
-        output.write(frame.putInt(body.size).put(body).array())
+        synchronized(output) { output.write(frame.putInt(body.size).put(body).array()) }
+    }
+
+    /** A lost connection is handled by the thread that reads it. */
+    private fun sendEvent(output: FileOutputStream, event: JSONObject) {
+        try {
+            send(output, event)
+        } catch (e: IOException) {
+            Log.w(TAG, "event not sent", e)
+        }
     }
 
     private fun closeQuietly(socket: FileDescriptor) {

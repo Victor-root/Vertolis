@@ -1,0 +1,8 @@
+<resources>
+    <!-- Seen for a moment in the window of an app that opens, so it has the background of Windows. -->
+    <color name="window">#F3F3F3</color>
+
+    <style name="Home" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/window</item>
+    </style>
+</resources>

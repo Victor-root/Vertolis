@@ -8,10 +8,12 @@ import kotlin.concurrent.thread
 class AgentApplication : Application() {
     override fun onCreate() {
         super.onCreate()
+        val windows = DesktopWindows(this)
+        windows.start()
         thread(name = "host-connection") {
             val users = getSystemService(UserManager::class.java)
             while (!users.isUserUnlocked) Thread.sleep(UNLOCK_POLL_MS)
-            HostConnection(RequestHandler(this)).run()
+            HostConnection(RequestHandler(this, windows), windows).run()
         }
     }
 

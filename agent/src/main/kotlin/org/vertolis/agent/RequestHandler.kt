@@ -1,7 +1,7 @@
 package org.vertolis.agent
 
-import android.app.ActivityManager
 import android.app.ActivityOptions
+import android.app.UiModeManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -9,16 +9,42 @@ import android.os.PowerManager
 import org.json.JSONArray
 import org.json.JSONObject
 
-class RequestHandler(private val context: Context) {
+class RequestHandler(private val context: Context, private val windows: DesktopWindows) {
+
+    private val pointer = Pointer(context)
 
     fun handle(request: JSONObject): Any =
         when (val type = request.getString("type")) {
             "apps" -> apps()
+            "describe" -> describe(request.getString("package"))
             "launch" -> launch(request.getString("package"), request.getInt("display"))
-            "open_apps" -> openApps()
+            "theme" -> useTheme(request.getBoolean("dark"))
+            "resize" -> done {
+                windows.resize(
+                    request.getInt("display"),
+                    request.getInt("width"),
+                    request.getInt("height"),
+                    request.getInt("density"),
+                )
+            }
+            "close" -> done { windows.close(request.getInt("task")) }
+            "scroll" -> done {
+                pointer.scroll(
+                    request.getInt("display"),
+                    request.getInt("x").toFloat(),
+                    request.getInt("y").toFloat(),
+                    request.getDouble("horizontal").toFloat(),
+                    request.getDouble("vertical").toFloat(),
+                )
+            }
             "shutdown" -> shutdown()
             else -> throw IllegalArgumentException("unknown request $type")
         }
+
+    private fun done(action: () -> Unit): JSONObject {
+        action()
+        return JSONObject()
+    }
 
     private fun apps(): JSONArray {
         val packages = context.packageManager
@@ -30,34 +56,32 @@ class RequestHandler(private val context: Context) {
         return JSONArray(apps)
     }
 
-    private fun launch(packageName: String, display: Int): JSONObject {
-        val intent = context.packageManager.getLaunchIntentForPackage(packageName)
-            ?: throw IllegalArgumentException("$packageName is not installed or cannot be opened")
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(intent, ActivityOptions.makeBasic().setLaunchDisplayId(display).toBundle())
-        return JSONObject()
+    private fun describe(packageName: String): JSONObject {
+        launchIntent(packageName)
+        return windows.describe(packageName)
     }
 
-    /** Packages that have a task on screen or in the background, without the home screen. */
-    @Suppress("DEPRECATION")
-    private fun openApps(): JSONArray {
-        val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-        val homePackages = context.packageManager
-            .queryIntentActivities(home, PackageManager.ResolveInfoFlags.of(0))
-            .map { it.activityInfo.packageName }
-        val tasks = context.getSystemService(ActivityManager::class.java).getRunningTasks(MAX_TASKS)
-        return JSONArray(tasks.mapNotNull { it.baseActivity?.packageName }.distinct() - homePackages.toSet())
+    private fun launch(packageName: String, display: Int) = done {
+        context.startActivity(
+            launchIntent(packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            // The window has just opened on the desktop, the app must not slide into it.
+            ActivityOptions.makeCustomAnimation(context, 0, 0).setLaunchDisplayId(display).toBundle(),
+        )
+    }
+
+    private fun launchIntent(packageName: String): Intent =
+        context.packageManager.getLaunchIntentForPackage(packageName)
+            ?: throw IllegalArgumentException("$packageName is not installed or cannot be opened")
+
+    private fun useTheme(dark: Boolean) = done {
+        context.getSystemService(UiModeManager::class.java).nightMode =
+            if (dark) UiModeManager.MODE_NIGHT_YES else UiModeManager.MODE_NIGHT_NO
     }
 
     /** `PowerManager.shutdown` is not in the public SDK. */
-    private fun shutdown(): JSONObject {
+    private fun shutdown() = done {
         PowerManager::class.java
             .getMethod("shutdown", Boolean::class.java, String::class.java, Boolean::class.java)
             .invoke(context.getSystemService(PowerManager::class.java), false, "vertolis", false)
-        return JSONObject()
-    }
-
-    private companion object {
-        const val MAX_TASKS = 100
     }
 }

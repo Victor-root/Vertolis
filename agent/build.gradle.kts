@@ -1,5 +1,6 @@
 plugins {
     id("com.android.application") version "9.5.3"
+    id("com.android.library") version "9.5.3" apply false
 }
 
 android {
@@ -15,8 +16,12 @@ android {
 
     lint {
         // Only the Vertolis image runs this app, which grants it system permissions.
-        disable += "ProtectedPermissions"
+        disable += listOf("ProtectedPermissions", "QueryAllPackagesPermission")
     }
+}
+
+dependencies {
+    compileOnly(project(":hidden-api"))
 }
 
 kotlin {
