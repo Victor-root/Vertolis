@@ -9,6 +9,7 @@ pub enum Text {
     AndroidApp,
     CannotOpen,
     ClosingAndroid,
+    NoVirtualization,
 }
 
 impl Text {
@@ -24,6 +25,13 @@ impl Text {
             Self::ClosingAndroid => (
                 "Android is shutting down safely.",
                 "Android est en cours d'arrêt.",
+            ),
+            Self::NoVirtualization => (
+                "Virtualization is not available. The Windows Hypervisor Platform feature must be turned on \
+                 in Windows, and virtualization (SVM or VT-x) in the BIOS of the computer.",
+                "La virtualisation n'est pas disponible. La fonctionnalité Windows « Plateforme de \
+                 l'hyperviseur Windows » doit être activée, ainsi que la virtualisation (SVM ou VT-x) dans \
+                 le BIOS de l'ordinateur.",
             ),
         };
         if language == FRENCH { french } else { english }

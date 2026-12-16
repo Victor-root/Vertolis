@@ -10,6 +10,7 @@ mod client;
 mod desktop;
 mod disk;
 mod engine;
+mod hypervisor;
 mod installer;
 mod keyboard;
 mod library;
@@ -30,10 +31,11 @@ use std::process::ExitCode;
 use anyhow::Result;
 use anyhow::bail;
 use message::Request;
+use text::Text;
 use windows::Win32::System::Console::ATTACH_PARENT_PROCESS;
 use windows::Win32::System::Console::AttachConsole;
 
-const USAGE: &str = "usage: vertolis launch <package> | install <file> | uninstall <package> | apps | status | stop | register";
+const USAGE: &str = "usage: vertolis launch <package> | install <file> | uninstall <package> | apps | status | stop | register | unregister | check";
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
@@ -72,6 +74,9 @@ async fn run() -> Result<()> {
             package: package.to_string(),
         },
         ["register"] => return shell::register_file_types(),
+        ["unregister"] => return unregister(),
+        ["check"] if hypervisor::is_available() => return Ok(()),
+        ["check"] => bail!(Text::NoVirtualization.localized()),
         ["apps"] => Request::Apps,
         ["status"] => Request::Status,
         ["stop"] => Request::Stop,
@@ -79,4 +84,11 @@ async fn run() -> Result<()> {
     };
     println!("{:#}", client::send(&request).await?);
     Ok(())
+}
+
+/// Removes every trace of Vertolis and its apps outside its own files.
+fn unregister() -> Result<()> {
+    let user = paths::User::locate()?;
+    library::Library::load(user.library, user.icons)?.clear()?;
+    shell::unregister_file_types()
 }

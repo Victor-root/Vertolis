@@ -7,6 +7,7 @@ use anyhow::Context;
 use anyhow::Result;
 use windows::Win32::Foundation::ERROR_FILE_NOT_FOUND;
 use windows::Win32::Foundation::PROPERTYKEY;
+use windows::Win32::Foundation::WIN32_ERROR;
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
 use windows::Win32::System::Com::CLSCTX_INPROC_SERVER;
 use windows::Win32::System::Com::COINIT_APARTMENTTHREADED;
@@ -18,7 +19,10 @@ use windows::Win32::System::Com::STGM_READ;
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::Win32::System::Registry::REG_DWORD;
 use windows::Win32::System::Registry::REG_SZ;
+use windows::Win32::System::Registry::RRF_RT_REG_SZ;
+use windows::Win32::System::Registry::RegDeleteKeyValueW;
 use windows::Win32::System::Registry::RegDeleteTreeW;
+use windows::Win32::System::Registry::RegGetValueW;
 use windows::Win32::System::Registry::RegSetKeyValueW;
 use windows::Win32::UI::Shell::FOLDERID_Programs;
 use windows::Win32::UI::Shell::IShellLinkW;
@@ -169,12 +173,7 @@ pub fn register_uninstaller(app: &Uninstaller) -> Result<()> {
 }
 
 pub fn unregister_uninstaller(package: &str) -> Result<()> {
-    // SAFETY: the string outlives the call.
-    let deleted = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(uninstaller_key(package))) };
-    if deleted == ERROR_FILE_NOT_FOUND {
-        return Ok(());
-    }
-    Ok(deleted.ok()?)
+    delete_key(&uninstaller_key(package))
 }
 
 /// Opens Android apps with a double click, for this user.
@@ -192,9 +191,27 @@ pub fn register_file_types() -> Result<()> {
         set_text(&format!(r"{CLASSES}\{extension}"), "", FILE_TYPE)?;
         set_text(&format!(r"{CLASSES}\{extension}\OpenWithProgids"), FILE_TYPE, "")?;
     }
+    notify_file_types();
+    Ok(())
+}
+
+/// Leaves the types that the user has since given to another program as they are.
+pub fn unregister_file_types() -> Result<()> {
+    delete_key(&format!(r"{CLASSES}\{FILE_TYPE}"))?;
+    for extension in FILE_EXTENSIONS {
+        let key = format!(r"{CLASSES}\{extension}");
+        if text(&key, "").as_deref() == Some(FILE_TYPE) {
+            delete_value(&key, "")?;
+        }
+        delete_value(&format!(r"{key}\OpenWithProgids"), FILE_TYPE)?;
+    }
+    notify_file_types();
+    Ok(())
+}
+
+fn notify_file_types() {
     // SAFETY: this event takes no item.
     unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
-    Ok(())
 }
 
 fn uninstaller_key(package: &str) -> String {
@@ -205,6 +222,47 @@ fn notify_change(path: &Path) {
     let path = HSTRING::from(path.as_os_str());
     // SAFETY: the path is a string that outlives the call, as this event expects.
     unsafe { SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW, Some(path.as_ptr().cast()), None) };
+}
+
+fn delete_key(key: &str) -> Result<()> {
+    // SAFETY: the string outlives the call.
+    unless_missing(unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(key)) })
+}
+
+fn delete_value(key: &str, name: &str) -> Result<()> {
+    // SAFETY: the strings outlive the call.
+    unless_missing(unsafe {
+        RegDeleteKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(key), &HSTRING::from(name))
+    })
+}
+
+fn unless_missing(result: WIN32_ERROR) -> Result<()> {
+    match result {
+        ERROR_FILE_NOT_FOUND => Ok(()),
+        result => Ok(result.ok()?),
+    }
+}
+
+/// Only for short texts.
+fn text(key: &str, name: &str) -> Option<String> {
+    let mut value = [0u16; 64];
+    let mut size = size_of_val(&value) as u32;
+    // SAFETY: the strings outlive the call, and the buffer has the size that is passed.
+    unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            &HSTRING::from(key),
+            &HSTRING::from(name),
+            RRF_RT_REG_SZ,
+            None,
+            Some(value.as_mut_ptr().cast()),
+            Some(&mut size),
+        )
+    }
+    .ok()
+    .ok()?;
+    let length = (size as usize / size_of::<u16>()).saturating_sub(1);
+    Some(String::from_utf16_lossy(&value[..length]))
 }
 
 fn set_text(key: &str, name: &str, value: &str) -> Result<()> {

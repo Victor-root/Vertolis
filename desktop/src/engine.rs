@@ -26,6 +26,8 @@ const MAX_CPUS: usize = 4;
 const GUEST_CID: &str = "3";
 /// Android's services open these serial ports and wait for them to exist.
 const SERIAL_PORTS: std::ops::RangeInclusive<u32> = 1..=20;
+/// Android writes its log to this one.
+const LOG_PORT: u32 = 3;
 const LOG_LEVEL: &str = "warn,devices::virtio::input=off";
 const KERNEL_PARAMETERS: &str = "audit=1 panic=-1 8250.nr_uarts=1 binder.impl=rust cma=0 \
     firmware_class.path=/first_stage_ramdisk/system/etc/firmware/ loop.max_part=7 init=/init bootconfig";
@@ -84,9 +86,15 @@ impl Engine {
             .arg(&installed.ramdisk)
             .args(["-p", KERNEL_PARAMETERS]);
         for port in SERIAL_PORTS {
+            let output = match port {
+                LOG_PORT if settings.android_log => {
+                    format!("type=file,path={}", user.android_log.display())
+                }
+                _ => "type=sink".into(),
+            };
             command.args([
                 "--serial",
-                &format!("hardware=virtio-console,num={port},type=sink"),
+                &format!("hardware=virtio-console,num={port},{output}"),
             ]);
         }
         match &settings.software_vulkan {

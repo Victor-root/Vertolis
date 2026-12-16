@@ -14,11 +14,13 @@ use crate::agent::Agent;
 use crate::agent::AgentListener;
 use crate::disk;
 use crate::engine::Engine;
+use crate::hypervisor;
 use crate::message::Request;
 use crate::paths::Installed;
 use crate::paths::User;
 use crate::session::Session;
 use crate::settings::Settings;
+use crate::text::Text;
 
 const START_TIMEOUT: Duration = Duration::from_secs(300);
 /// Android starts the agent again by itself if it stops.
@@ -146,6 +148,9 @@ impl Android {
     }
 
     async fn start(&self) -> Result<Running> {
+        if !hypervisor::is_available() {
+            bail!(Text::NoVirtualization.localized());
+        }
         let settings = Settings::load(&self.user.settings)?;
         disk::create_data_disk(&self.user.data_disk, &self.installed.data_table)?;
 

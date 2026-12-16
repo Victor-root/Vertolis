@@ -140,6 +140,13 @@ impl Library {
         self.save()
     }
 
+    pub fn clear(&mut self) -> Result<()> {
+        for package in self.entries.keys().cloned().collect::<Vec<_>>() {
+            self.remove(&package)?;
+        }
+        Ok(())
+    }
+
     fn remove(&mut self, package: &str) -> Result<()> {
         if let Some(entry) = self.entries.get(package) {
             delete(&entry.shortcut)?;

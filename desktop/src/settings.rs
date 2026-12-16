@@ -16,6 +16,8 @@ pub struct Settings {
     pub idle_minutes: u64,
     /// Vulkan driver manifest to use instead of the graphics card, for machines without one.
     pub software_vulkan: Option<PathBuf>,
+    /// Writes the log of Android next to the one of the engine, to look into a problem.
+    pub android_log: bool,
 }
 
 impl Default for Settings {
@@ -25,6 +27,7 @@ impl Default for Settings {
             keep_running: false,
             idle_minutes: 10,
             software_vulkan: None,
+            android_log: false,
         }
     }
 }
