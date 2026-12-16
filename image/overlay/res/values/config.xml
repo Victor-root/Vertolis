@@ -1,0 +1,5 @@
+<resources>
+    <!-- Each display shows its own app instead of mirroring the main one. -->
+    <bool name="config_localDisplaysMirrorContent">false</bool>
+    <bool name="config_disableLockscreenByDefault">true</bool>
+</resources>

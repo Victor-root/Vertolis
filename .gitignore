@@ -1,2 +1,4 @@
 /engine/crosvm/
 /engine/gfxstream/
+/image/cache/
+/image/out/
