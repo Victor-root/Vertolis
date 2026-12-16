@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Victor-root <65600486+Victor-root@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 19:27:08 +0100
+Subject: [PATCH 8/9] tsc: convert the offsets of the host cores to ticks
+
+---
+ devices/src/tsc.rs | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/devices/src/tsc.rs b/devices/src/tsc.rs
+index a7ffe22..9c4c4d9 100644
+--- a/devices/src/tsc.rs
++++ b/devices/src/tsc.rs
+@@ -132,13 +132,16 @@ fn tsc_sync_mitigations_inner(
+             //   host_tsc + core_offset + tsc_offset = 0
+             // and then you subtract host_tsc and core_offset from both sides and you get:
+             //   tsc_offset = 0 - host_tsc - core_offset
++            // The measured offsets are in nanoseconds, the TSC counts ticks.
++            let core_offset =
++                tsc_state.offsets[pinned_core].1 * tsc_state.frequency as i128 / 1_000_000_000;
+             mitigations.offsets[i] = Some(
+                 0u64.wrapping_sub(host_tsc_now)
+                     // Note: wrapping_add and casting tsc_state from an i64 to a u64 should be the
+                     //  same as using the future wrapping_add_signed function, which is only in
+                     //  nightly. This should be switched to using wrapping_add_signed once that is
+                     //  in stable.
+-                    .wrapping_add(tsc_state.offsets[pinned_core].1.wrapping_neg() as i64 as u64),
++                    .wrapping_sub(core_offset as i64 as u64),
+             );
+         }
+     }

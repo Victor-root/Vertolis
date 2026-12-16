@@ -1,0 +1,122 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Victor-root <65600486+Victor-root@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 19:27:08 +0100
+Subject: [PATCH 7/9] vsock: split the data to the size of the buffers of the
+ guest
+
+---
+ .../src/sys/windows/vsock.rs                  | 57 ++++++++++++++-----
+ 1 file changed, 44 insertions(+), 13 deletions(-)
+
+diff --git a/devices/device_virtio_vsock/src/sys/windows/vsock.rs b/devices/device_virtio_vsock/src/sys/windows/vsock.rs
+index f0e76d7..2142e2b 100644
+--- a/devices/device_virtio_vsock/src/sys/windows/vsock.rs
++++ b/devices/device_virtio_vsock/src/sys/windows/vsock.rs
+@@ -15,6 +15,7 @@ use std::sync::Arc;
+ 
+ use anyhow::anyhow;
+ use anyhow::Context;
++use base::debug;
+ use base::error;
+ use base::info;
+ use base::named_pipes;
+@@ -105,7 +106,7 @@ const KB: usize = 1024;
+ /// Size of the buffer we read into from the host side named pipe. Note that data flows from the
+ /// host pipe -> this buffer -> rx queue.
+ /// This should be large enough to facilitate fast transmission of host data, see b/232950349.
+-const TEMP_READ_BUF_SIZE_BYTES: usize = 4 * KB;
++const TEMP_READ_BUF_SIZE_BYTES: usize = 32 * KB;
+ 
+ /// In the case where the host side named pipe does not have a specified buffer size, we'll default
+ /// to telling the guest that this is the amount of extra RX space available (e.g. buf_alloc).
+@@ -543,7 +544,7 @@ impl Worker {
+                     connection.peer_buf_alloc - (connection.tx_cnt - connection.peer_recv_cnt);
+                 if peer_free_buf_size < TEMP_READ_BUF_SIZE_BYTES {
+                     if !connection.is_buffer_full {
+-                        warn!(
++                        debug!(
+                             "vsock: port {}: Peer has insufficient free buffer space ({} bytes available)",
+                             port, peer_free_buf_size
+                         );
+@@ -592,7 +593,6 @@ impl Worker {
+                     dst_cid: self.guest_cid.into(), // Guest CID
+                     src_port: Le32::from(port.host),
+                     dst_port: guest_port,
+-                    len: Le32::from(data_size as u32),
+                     type_: TYPE_STREAM_SOCKET.into(),
+                     op: vsock_op::VIRTIO_VSOCK_OP_RW.into(),
+                     buf_alloc: Le32::from(connection.buf_alloc as u32),
+@@ -602,25 +602,19 @@ impl Worker {
+ 
+                 connection.prev_recv_cnt = connection.recv_cnt;
+ 
+-                // We have to only write to the queue once, so we construct a new buffer
+-                // with the concatenated header and data.
+-                const HEADER_SIZE: usize = std::mem::size_of::<virtio_vsock_hdr>();
+-                let data_read = &buffer[..data_size];
+-                let mut header_and_data = vec![0u8; HEADER_SIZE + data_size];
+-                header_and_data[..HEADER_SIZE].copy_from_slice(response_header.as_bytes());
+-                header_and_data[HEADER_SIZE..].copy_from_slice(data_read);
+                 {
+                     let mut recv_queue_lock = recv_queue.lock().await;
+                     let write_fut = self
+-                        .write_bytes_to_queue(
++                        .write_data_to_queue(
+                             &mut recv_queue_lock,
+                             &mut rx_queue_evt,
+-                            &header_and_data[..],
++                            response_header,
++                            &buffer[..data_size],
+                         )
+                         .fuse();
+                     pin_mut!(write_fut);
+                     // If `stop_rx` is fired but the virt queue is full, this loop will break
+-                    // without draining the `header_and_data`.
++                    // without draining the data.
+                     select_biased! {
+                         _write = write_fut => {},
+                         _ = stop_rx => {
+@@ -1300,6 +1294,43 @@ impl Worker {
+         }
+     }
+ 
++    /// Sends data in as many packets as it takes: the guest chooses the size of its buffers, and each
++    /// one holds a whole packet.
++    async fn write_data_to_queue(
++        &self,
++        queue: &mut Queue,
++        queue_evt: &mut EventAsync,
++        header: virtio_vsock_hdr,
++        mut data: &[u8],
++    ) -> Result<()> {
++        const HEADER_SIZE: usize = std::mem::size_of::<virtio_vsock_hdr>();
++        while !data.is_empty() {
++            let mut desc_chain = queue
++                .next_async(queue_evt)
++                .await
++                .map_err(VsockError::AwaitQueue)?;
++            let writer = &mut desc_chain.writer;
++            let room = writer.available_bytes().saturating_sub(HEADER_SIZE);
++            let (packet, rest) = data.split_at(room.min(data.len()));
++            if packet.is_empty() {
++                error!("vsock: the guest offers a buffer without room for data");
++            } else {
++                let header = virtio_vsock_hdr {
++                    len: Le32::from(packet.len() as u32),
++                    ..header
++                };
++                writer
++                    .write_all(header.as_bytes())
++                    .and_then(|()| writer.write_all(packet))
++                    .map_err(VsockError::WriteQueue)?;
++            }
++            queue.add_used(desc_chain);
++            queue.trigger_interrupt();
++            data = rest;
++        }
++        Ok(())
++    }
++
+     async fn write_bytes_to_queue(
+         &self,
+         queue: &mut Queue,
