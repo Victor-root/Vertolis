@@ -7,12 +7,18 @@ use tokio::net::windows::named_pipe::NamedPipeServer;
 use tokio::net::windows::named_pipe::ServerOptions;
 use tokio::sync::Mutex;
 use tokio::time::interval;
-use windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED;
+use windows::Win32::Foundation::ERROR_ACCESS_DENIED;
+use windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2;
+use windows::Win32::UI::HiDpi::SetProcessDpiAwarenessContext;
 
 use crate::android::Android;
 use crate::client;
+use crate::desktop::Desktop;
 use crate::message;
 use crate::message::Reply;
+use crate::paths::User;
+use crate::placement::Placements;
+use crate::session::Session;
 
 const IDLE_CHECK: Duration = Duration::from_secs(30);
 
@@ -22,13 +28,19 @@ pub async fn run() -> Result<()> {
     let mut pipe = match listen(&name, true) {
         Ok(pipe) => pipe,
         // Another copy already serves this user.
-        Err(e) if e.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) => return Ok(()),
+        Err(e) if e.raw_os_error() == Some(ERROR_ACCESS_DENIED.0 as i32) => return Ok(()),
         Err(e) => return Err(e.into()),
     };
-    let android = Rc::new(Mutex::new(Android::new()?));
+    // SAFETY: trivially safe, no window exists yet.
+    unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)? };
+    let user = User::locate()?;
+    let (desktop, events) = Desktop::start(Placements::load(user.windows.clone()))?;
+    let session = Rc::new(Session::new(desktop, user.icons.clone()));
+    let android = Rc::new(Mutex::new(Android::new(user, session.clone())?));
     let local = tokio::task::LocalSet::new();
     local
         .run_until(async move {
+            tokio::task::spawn_local(session.obey(events, android.clone()));
             let mut idle_check = interval(IDLE_CHECK);
             loop {
                 tokio::select! {

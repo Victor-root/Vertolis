@@ -2,13 +2,19 @@
 
 mod agent;
 mod android;
+mod app;
 mod background;
 mod client;
+mod desktop;
 mod disk;
 mod engine;
 mod message;
 mod paths;
+mod placement;
+mod screen;
+mod session;
 mod settings;
+mod text;
 
 use anyhow::Result;
 use anyhow::bail;

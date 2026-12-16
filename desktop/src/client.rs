@@ -12,11 +12,16 @@ use serde_json::Value;
 use tokio::net::windows::named_pipe::ClientOptions;
 use tokio::net::windows::named_pipe::NamedPipeClient;
 use tokio::time::sleep;
-use windows_sys::Win32::Foundation::ERROR_FILE_NOT_FOUND;
-use windows_sys::Win32::Foundation::ERROR_PIPE_BUSY;
-use windows_sys::Win32::Foundation::HANDLE_FLAG_INHERIT;
-use windows_sys::Win32::Foundation::SetHandleInformation;
-use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+use windows::Win32::Foundation::ERROR_FILE_NOT_FOUND;
+use windows::Win32::Foundation::ERROR_PIPE_BUSY;
+use windows::Win32::Foundation::HANDLE;
+use windows::Win32::Foundation::HANDLE_FLAG_INHERIT;
+use windows::Win32::Foundation::HANDLE_FLAGS;
+use windows::Win32::Foundation::SetHandleInformation;
+use windows::Win32::Foundation::WIN32_ERROR;
+use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+use windows::Win32::UI::WindowsAndMessaging::ASFW_ANY;
+use windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
 
 use crate::message;
 use crate::message::Reply;
@@ -35,6 +40,9 @@ pub fn pipe_name() -> Result<String> {
 /// Asks the background program, after starting it if needed.
 pub async fn send(request: &Request) -> Result<Value> {
     let mut pipe = connect().await?;
+    // The user started this program, so it may hand the keyboard over to the window of the app.
+    // SAFETY: trivially safe. Refused when this program is not in front, which changes nothing.
+    let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
     message::write(&mut pipe, request).await?;
     match message::read(&mut pipe).await? {
         Reply::Result(result) => Ok(result),
@@ -60,8 +68,8 @@ async fn connect() -> Result<NamedPipeClient> {
     bail!("the background program does not answer")
 }
 
-fn is(error: &io::Error, code: u32) -> bool {
-    error.raw_os_error() == Some(code as i32)
+fn is(error: &io::Error, code: WIN32_ERROR) -> bool {
+    error.raw_os_error() == Some(code.0 as i32)
 }
 
 fn start_background() -> Result<()> {
@@ -71,7 +79,7 @@ fn start_background() -> Result<()> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
+        .creation_flags(CREATE_NO_WINDOW.0)
         .spawn()
         .context("cannot start the background program")?;
     Ok(())
@@ -81,9 +89,10 @@ fn start_background() -> Result<()> {
 /// until its end would otherwise wait for as long as the background program runs.
 fn release_output() -> Result<()> {
     for handle in [io::stdout().as_raw_handle(), io::stderr().as_raw_handle()] {
-        // SAFETY: the handle is null or stays open for the life of the process.
-        if !handle.is_null() && unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) } == 0 {
-            return Err(io::Error::last_os_error()).context("cannot detach the background program");
+        if !handle.is_null() {
+            // SAFETY: the handle stays open for the life of the process.
+            unsafe { SetHandleInformation(HANDLE(handle), HANDLE_FLAG_INHERIT.0, HANDLE_FLAGS(0)) }
+                .context("cannot detach the background program")?;
         }
     }
     Ok(())

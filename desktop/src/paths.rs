@@ -32,6 +32,8 @@ pub struct User {
     pub settings: PathBuf,
     pub data_disk: PathBuf,
     pub engine_log: PathBuf,
+    pub windows: PathBuf,
+    pub icons: PathBuf,
 }
 
 impl User {
@@ -43,6 +45,8 @@ impl User {
             settings: root.join("settings.json"),
             data_disk: root.join("data.img"),
             engine_log: root.join("engine.log"),
+            windows: root.join("windows.json"),
+            icons: root.join("icons"),
         })
     }
 }

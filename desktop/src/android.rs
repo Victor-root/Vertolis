@@ -1,3 +1,4 @@
+use std::rc::Rc;
 use std::time::Duration;
 use std::time::Instant;
 
@@ -16,11 +17,11 @@ use crate::engine::Engine;
 use crate::message::Request;
 use crate::paths::Installed;
 use crate::paths::User;
+use crate::session::Session;
 use crate::settings::Settings;
 
 const START_TIMEOUT: Duration = Duration::from_secs(300);
 const STOP_TIMEOUT: Duration = Duration::from_secs(30);
-const MAIN_DISPLAY: u32 = 0;
 
 struct Running {
     engine: Engine,
@@ -32,14 +33,16 @@ struct Running {
 pub struct Android {
     installed: Installed,
     user: User,
+    session: Rc<Session>,
     running: Option<Running>,
 }
 
 impl Android {
-    pub fn new() -> Result<Self> {
+    pub fn new(user: User, session: Rc<Session>) -> Result<Self> {
         Ok(Self {
             installed: Installed::locate()?,
-            user: User::locate()?,
+            user,
+            session,
             running: None,
         })
     }
@@ -47,7 +50,8 @@ impl Android {
     pub async fn handle(&mut self, request: Request) -> Result<Value> {
         match request {
             Request::Launch { package } => {
-                self.started().await?.agent.launch(&package, MAIN_DISPLAY).await?;
+                self.started().await?;
+                self.session.launch(&package).await?;
                 Ok(Value::Null)
             }
             Request::Apps => self.started().await?.agent.apps().await,
@@ -66,6 +70,7 @@ impl Android {
             .is_some_and(|running| running.engine.has_stopped())
         {
             self.running = None;
+            self.session.end();
         }
         self.running.is_some()
     }
@@ -87,8 +92,14 @@ impl Android {
 
         let host_id = Uuid::new_v4().to_string();
         let listener = AgentListener::new(&host_id)?;
-        let mut engine = Engine::start(&self.installed, &self.user, &settings, &host_id)?;
-        let agent = tokio::select! {
+        let mut engine = Engine::start(
+            &self.installed,
+            &self.user,
+            &settings,
+            &host_id,
+            self.session.window_owner(),
+        )?;
+        let (agent, contents) = tokio::select! {
             agent = timeout(START_TIMEOUT, listener.accept()) => agent??,
             status = engine.wait() => bail!(
                 "the engine stopped while Android was starting ({}), see {}",
@@ -96,6 +107,7 @@ impl Android {
                 self.user.engine_log.display()
             ),
         };
+        self.session.follow(agent.clone(), contents).await?;
         Ok(Running {
             engine,
             agent,
@@ -108,6 +120,7 @@ impl Android {
         let Some(mut running) = self.running.take() else {
             return Ok(());
         };
+        self.session.end();
         running
             .agent
             .shutdown()
@@ -130,7 +143,7 @@ impl Android {
         let Some(running) = &mut self.running else {
             return Ok(());
         };
-        if running.agent.has_open_apps().await? {
+        if self.session.has_windows() {
             running.last_used = Instant::now();
         } else if running.last_used.elapsed() >= idle_timeout {
             self.stop().await?;

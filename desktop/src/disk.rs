@@ -2,14 +2,13 @@ use std::fs::File;
 use std::io::Write;
 use std::os::windows::io::AsRawHandle;
 use std::path::Path;
-use std::ptr::null;
-use std::ptr::null_mut;
 
 use anyhow::Context;
 use anyhow::Result;
 use anyhow::bail;
-use windows_sys::Win32::System::IO::DeviceIoControl;
-use windows_sys::Win32::System::Ioctl::FSCTL_SET_SPARSE;
+use windows::Win32::Foundation::HANDLE;
+use windows::Win32::System::IO::DeviceIoControl;
+use windows::Win32::System::Ioctl::FSCTL_SET_SPARSE;
 
 const SECTOR: u64 = 512;
 
@@ -49,22 +48,19 @@ fn make_sparse(file: &File) -> Result<()> {
     let mut returned = 0;
     // SAFETY: the handle belongs to `file`, the control code takes no buffer and `returned` outlives
     // the call, which is synchronous because the file was not opened for overlapped access.
-    let done = unsafe {
+    unsafe {
         DeviceIoControl(
-            file.as_raw_handle(),
+            HANDLE(file.as_raw_handle()),
             FSCTL_SET_SPARSE,
-            null(),
+            None,
             0,
-            null_mut(),
+            None,
             0,
-            &mut returned,
-            null_mut(),
+            Some(&mut returned),
+            None,
         )
-    };
-    if done == 0 {
-        return Err(std::io::Error::last_os_error()).context("the drive cannot hold a sparse file");
     }
-    Ok(())
+    .context("the drive cannot hold a sparse file")
 }
 
 #[cfg(test)]
