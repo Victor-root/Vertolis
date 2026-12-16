@@ -1,0 +1,279 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Victor-root <65600486+Victor-root@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 15:46:26 +0100
+Subject: [PATCH 6/6] gpu_display: pass the mouse and the keyboard layout to
+ the window owner
+
+---
+ gpu_display/src/gpu_display_win/surface.rs    |  11 +-
+ .../src/gpu_display_win/window_manager.rs     | 146 +++++++++++++-----
+ .../window_message_processor.rs               |   4 +
+ 3 files changed, 118 insertions(+), 43 deletions(-)
+
+diff --git a/gpu_display/src/gpu_display_win/surface.rs b/gpu_display/src/gpu_display_win/surface.rs
+index 28c8898..c9c892e 100644
+--- a/gpu_display/src/gpu_display_win/surface.rs
++++ b/gpu_display/src/gpu_display_win/surface.rs
+@@ -33,7 +33,6 @@ use winapi::shared::minwindef::LPARAM;
+ use winapi::shared::minwindef::LRESULT;
+ use winapi::shared::minwindef::TRUE;
+ use winapi::shared::minwindef::WPARAM;
+-use winapi::um::winuser::GET_WHEEL_DELTA_WPARAM;
+ use winapi::um::winuser::VK_F4;
+ use winapi::um::winuser::VK_MENU;
+ use winapi::um::winuser::WM_CLOSE;
+@@ -45,9 +44,9 @@ use super::virtual_display_manager::UnscaledVirtualDisplayManager as VirtualDisp
+ #[cfg(feature = "gfxstream_display")]
+ use super::window::BasicWindow;
+ use super::window::GuiWindow;
++use super::window::MessagePacket;
+ use super::window_manager::AppWindowManager as WindowManager;
+ use super::window_message_processor::GeneralMessage;
+-use super::window_message_processor::MouseMessage;
+ use super::window_message_processor::SurfaceResources;
+ use super::window_message_processor::WindowMessage;
+ use super::window_message_processor::WindowPosMessage;
+@@ -274,6 +273,11 @@ impl Surface {
+         }
+     }
+ 
++    /// Returns whether the message comes from the mouse and needs no other processing.
++    pub fn handle_mouse_message(&mut self, window: &GuiWindow, packet: &MessagePacket) -> bool {
++        self.window_manager.handle_mouse_message(window, packet)
++    }
++
+     /// Called whenever any window message is retrieved. Returns None if `DefWindowProcW()` should
+     /// be called after our processing.
+     #[inline]
+@@ -302,9 +306,6 @@ impl Surface {
+             WindowMessage::HostViewportChange { l_param } => {
+                 self.on_host_viewport_change(window, l_param)
+             }
+-            WindowMessage::Mouse(MouseMessage::MouseWheel { w_param, l_param }) => self
+-                .window_manager
+-                .handle_mouse_wheel(window, 0, GET_WHEEL_DELTA_WPARAM(w_param), l_param),
+             // The following messages are handled by other modules.
+             WindowMessage::WindowActivate { .. }
+             | WindowMessage::Mouse(_)
+diff --git a/gpu_display/src/gpu_display_win/window_manager.rs b/gpu_display/src/gpu_display_win/window_manager.rs
+index 98a4851..4f81daf 100644
+--- a/gpu_display/src/gpu_display_win/window_manager.rs
++++ b/gpu_display/src/gpu_display_win/window_manager.rs
+@@ -9,24 +9,15 @@ use anyhow::Result;
+ use base::error;
+ use base::Tube;
+ use euclid::point2;
++use winapi::shared::minwindef::LOWORD;
+ use winapi::shared::minwindef::LPARAM;
+ use winapi::shared::minwindef::UINT;
++use winapi::shared::minwindef::WPARAM;
+ use winapi::shared::windef::HWND;
+ use winapi::shared::windef::RECT;
+ use winapi::shared::windowsx::GET_X_LPARAM;
+ use winapi::shared::windowsx::GET_Y_LPARAM;
+-use winapi::um::winuser::PostMessageW;
+-use winapi::um::winuser::GET_WHEEL_DELTA_WPARAM;
+-use winapi::um::winuser::GWL_STYLE;
+-use winapi::um::winuser::SIZE_MINIMIZED;
+-use winapi::um::winuser::SWP_NOACTIVATE;
+-use winapi::um::winuser::SWP_NOZORDER;
+-use winapi::um::winuser::WM_APP;
+-use winapi::um::winuser::WM_CLOSE;
+-use winapi::um::winuser::WM_DPICHANGED;
+-use winapi::um::winuser::WM_MOUSEHWHEEL;
+-use winapi::um::winuser::WS_CLIPCHILDREN;
+-use winapi::um::winuser::WS_OVERLAPPEDWINDOW;
++use winapi::um::winuser::*;
+ 
+ use super::math_util::Size;
+ use super::math_util::SysRectExtension;
+@@ -42,20 +33,29 @@ const WINDOW_STYLE: u32 = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
+ /// decides when the display windows are shown and what they look like.
+ const OWNER_VARIABLE: &str = "VERTOLIS_WINDOW_OWNER";
+ 
+-// All carry the scanout in `w_param`.
++// All carry the scanout in the low 16 bits of `w_param`.
+ /// The hidden window of a scanout is ready, its handle is in `l_param`.
+ const WM_OWNER_WINDOW_READY: UINT = WM_APP;
+ /// The client area changed, its width and height are in `l_param` as in `WM_SIZE`.
+ const WM_OWNER_WINDOW_RESIZED: UINT = WM_APP + 1;
+ /// The user wants to close the window, which stays as it is.
+ const WM_OWNER_CLOSE_REQUESTED: UINT = WM_APP + 2;
+-/// The wheel moved. `l_param` has four 16 bit numbers, from the lowest: the place of the pointer in
+-/// the client area, x and y, then the signed horizontal and vertical movements in wheel units.
+-const WM_OWNER_WHEEL: UINT = WM_APP + 5;
++/// The mouse moved, or its buttons changed. `l_param` has 16 bit numbers, from the lowest: the place
++/// of the pointer in the client area, x and y, then 1, or 0 if it has left the window. The next 16
++/// bits of `w_param` hold the buttons and modifier keys as in `WM_MOUSEMOVE`.
++const WM_OWNER_POINTER: UINT = WM_APP + 3;
++/// The wheel moved. After the place of the pointer, `l_param` has the signed horizontal and vertical
++/// movements in wheel units. `w_param` is the same as above.
++const WM_OWNER_WHEEL: UINT = WM_APP + 4;
++/// The user chose another keyboard layout, its handle is in `l_param`.
++const WM_OWNER_KEYBOARD_CHANGED: UINT = WM_APP + 5;
++/// Something typed a UTF-16 unit without any key, `l_param` has it.
++const WM_OWNER_CHARACTER: UINT = WM_APP + 6;
+ 
+ /// Lets another program manage the window of each guest display.
+ pub(crate) struct AppWindowManager {
+     owner: usize,
++    is_pointer_inside: bool,
+ }
+ 
+ impl AppWindowManager {
+@@ -71,7 +71,10 @@ impl AppWindowManager {
+             .with_context(|| format!("When reading {OWNER_VARIABLE}"))?
+             .parse()
+             .with_context(|| format!("When parsing {OWNER_VARIABLE}"))?;
+-        Ok(Self { owner })
++        Ok(Self {
++            owner,
++            is_pointer_inside: false,
++        })
+     }
+ 
+     /// This should be called only after window messages can be routed to `WindowManager`.
+@@ -108,40 +111,107 @@ impl AppWindowManager {
+                     error!("Failed to follow the new monitor scale: {:?}", e);
+                 }
+             }
+-            WM_MOUSEHWHEEL => {
++            WM_CHAR if (packet.l_param >> 16) & 0xff == 0 => {
++                self.notify_owner(window, WM_OWNER_CHARACTER, packet.w_param as LPARAM)
++            }
++            WM_INPUTLANGCHANGE => {
++                self.notify_owner(window, WM_OWNER_KEYBOARD_CHANGED, packet.l_param);
++                return false;
++            }
++            _ => return false,
++        }
++        true
++    }
++
++    /// Passes the mouse on to the owner, which gives the guest a real mouse instead of a finger.
++    /// Returns whether the message needs no other processing.
++    pub fn handle_mouse_message(&mut self, window: &GuiWindow, packet: &MessagePacket) -> bool {
++        let keys = LOWORD(packet.w_param as u32);
++        let place = point2(GET_X_LPARAM(packet.l_param), GET_Y_LPARAM(packet.l_param));
++        match packet.msg {
++            WM_MOUSEMOVE => self.track_pointer(window),
++            // Keeps the mouse during a drag that leaves the window.
++            WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN => {
++                // SAFETY: the window is alive during the call.
++                unsafe { SetCapture(window.handle()) };
++            }
++            WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP => {
++                if usize::from(keys) & (MK_LBUTTON | MK_RBUTTON | MK_MBUTTON) == 0 {
++                    // SAFETY: trivially safe
++                    unsafe { ReleaseCapture() };
++                }
++            }
++            WM_MOUSELEAVE => {
++                self.is_pointer_inside = false;
++                self.notify_owner_of_pointer(window, WM_OWNER_POINTER, 0, [0; 4]);
++                return true;
++            }
++            WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
+                 let delta = GET_WHEEL_DELTA_WPARAM(packet.w_param);
+-                self.handle_mouse_wheel(window, delta, 0, packet.l_param)
++                let (horizontal, vertical) = match packet.msg {
++                    WM_MOUSEWHEEL => (0, delta),
++                    _ => (delta, 0),
++                };
++                match window.screen_to_client(place) {
++                    Ok(place) => self.notify_owner_of_pointer(
++                        window,
++                        WM_OWNER_WHEEL,
++                        keys,
++                        [place.x as i16, place.y as i16, horizontal, vertical],
++                    ),
++                    Err(e) => error!("Failed to locate the pointer: {:?}", e),
++                }
++                return true;
+             }
+             _ => return false,
+         }
++        self.notify_owner_of_pointer(
++            window,
++            WM_OWNER_POINTER,
++            keys,
++            [place.x as i16, place.y as i16, 1, 0],
++        );
+         true
+     }
+ 
+-    /// A touchscreen cannot report the wheel, so the owner passes it on to the guest.
+-    pub fn handle_mouse_wheel(
+-        &mut self,
++    /// Asks for `WM_MOUSELEAVE`, which Windows sends only once for each request.
++    fn track_pointer(&mut self, window: &GuiWindow) {
++        if self.is_pointer_inside {
++            return;
++        }
++        let mut request = TRACKMOUSEEVENT {
++            cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
++            dwFlags: TME_LEAVE,
++            // SAFETY: the window is alive during the call below.
++            hwndTrack: unsafe { window.handle() },
++            dwHoverTime: 0,
++        };
++        // SAFETY: `request` outlives the call and declares its real size.
++        self.is_pointer_inside = unsafe { TrackMouseEvent(&mut request) } != 0;
++    }
++
++    fn notify_owner_of_pointer(
++        &self,
+         window: &GuiWindow,
+-        horizontal: i16,
+-        vertical: i16,
+-        l_param: LPARAM,
++        message: UINT,
++        keys: u16,
++        words: [i16; 4],
+     ) {
+-        match window.screen_to_client(point2(GET_X_LPARAM(l_param), GET_Y_LPARAM(l_param))) {
+-            Ok(pointer) => {
+-                let words = [pointer.x as i16, pointer.y as i16, horizontal, vertical];
+-                let packed = words
+-                    .iter()
+-                    .rev()
+-                    .fold(0u64, |packed, word| packed << 16 | u64::from(*word as u16));
+-                self.notify_owner(window, WM_OWNER_WHEEL, packed as LPARAM);
+-            }
+-            Err(e) => error!("Failed to locate the pointer: {:?}", e),
+-        }
++        let packed = words
++            .iter()
++            .rev()
++            .fold(0u64, |packed, word| packed << 16 | u64::from(*word as u16));
++        let source = window.scanout_id() as usize | usize::from(keys) << 16;
++        self.post_to_owner(message, source, packed as LPARAM);
+     }
+ 
+     fn notify_owner(&self, window: &GuiWindow, message: UINT, l_param: LPARAM) {
+-        let scanout = window.scanout_id() as usize;
++        self.post_to_owner(message, window.scanout_id() as usize, l_param);
++    }
++
++    fn post_to_owner(&self, message: UINT, w_param: WPARAM, l_param: LPARAM) {
+         // SAFETY: no pointer is passed, and an owner that is gone makes the call fail.
+-        if unsafe { PostMessageW(self.owner as HWND, message, scanout, l_param) } == 0 {
++        if unsafe { PostMessageW(self.owner as HWND, message, w_param, l_param) } == 0 {
+             error!("The window owner does not answer");
+         }
+     }
+diff --git a/gpu_display/src/gpu_display_win/window_message_processor.rs b/gpu_display/src/gpu_display_win/window_message_processor.rs
+index b5ca1c0..f7f3aef 100644
+--- a/gpu_display/src/gpu_display_win/window_message_processor.rs
++++ b/gpu_display/src/gpu_display_win/window_message_processor.rs
+@@ -199,6 +199,10 @@ impl WindowMessageProcessor {
+ 
+         let _trace_event = Self::new_trace_event(packet.msg);
+ 
++        if self.surface.handle_mouse_message(window, packet) {
++            return 0;
++        }
++
+         let window_message: WindowMessage = packet.into();
+         keyboard_input_manager.handle_window_message(window, &window_message);
+         self.surface
