@@ -6,3 +6,4 @@
 /agent/.kotlin/
 /agent/build/
 /agent/local.properties
+/desktop/target/

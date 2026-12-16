@@ -1,0 +1,76 @@
+//! JSON messages with a length prefix, shared by the agent and the command line connections.
+
+use std::io;
+
+use anyhow::Result;
+use anyhow::bail;
+use serde::Deserialize;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use tokio::io::AsyncRead;
+use tokio::io::AsyncReadExt;
+use tokio::io::AsyncWrite;
+use tokio::io::AsyncWriteExt;
+
+const MAX_MESSAGE: usize = 1 << 20;
+
+/// What the command line asks the background program to do.
+#[derive(Debug, Deserialize, PartialEq, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Request {
+    Launch { package: String },
+    Apps,
+    Status,
+    Stop,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reply {
+    Result(serde_json::Value),
+    Error(String),
+}
+
+pub async fn write<T: Serialize>(stream: &mut (impl AsyncWrite + Unpin), message: &T) -> Result<()> {
+    let body = serde_json::to_vec(message)?;
+    if body.len() > MAX_MESSAGE {
+        bail!("message of {} bytes is too long", body.len());
+    }
+    let mut frame = (body.len() as u32).to_le_bytes().to_vec();
+    frame.extend(body);
+    stream.write_all(&frame).await?;
+    stream.flush().await?;
+    Ok(())
+}
+
+pub async fn read<T: DeserializeOwned>(stream: &mut (impl AsyncRead + Unpin)) -> Result<T> {
+    let length = stream.read_u32_le().await? as usize;
+    if length > MAX_MESSAGE {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "message is too long").into());
+    }
+    let mut body = vec![0; length];
+    stream.read_exact(&mut body).await?;
+    Ok(serde_json::from_slice(&body)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn messages_survive_a_round_trip() {
+        let (mut left, mut right) = tokio::io::duplex(64);
+        let sent = Request::Launch {
+            package: "org.example.notes".into(),
+        };
+        let (written, received) = tokio::join!(write(&mut left, &sent), read::<Request>(&mut right));
+        written.unwrap();
+        assert_eq!(received.unwrap(), sent);
+    }
+
+    #[tokio::test]
+    async fn oversized_messages_are_refused_before_allocating() {
+        let mut stream: &[u8] = &u32::MAX.to_le_bytes();
+        assert!(read::<Request>(&mut stream).await.is_err());
+    }
+}
