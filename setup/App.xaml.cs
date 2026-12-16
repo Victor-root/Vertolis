@@ -6,7 +6,7 @@ public partial class App : Application
 {
     private const string UninstallOption = "--uninstall";
 
-    private MainWindow? window;
+    private Window? window;
 
     public App() => InitializeComponent();
 
@@ -21,11 +21,15 @@ public partial class App : Application
         };
         if (operation is null)
         {
-            Exit();
-            return;
+            window = new MainWindow();
+            window.Activate();
         }
-        window = new MainWindow(operation);
-        window.Activate();
-        window.Start();
+        else
+        {
+            var setup = new SetupWindow(operation);
+            window = setup;
+            setup.Activate();
+            setup.Start();
+        }
     }
 }

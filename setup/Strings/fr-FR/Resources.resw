@@ -93,4 +93,79 @@
   <data name="Reinstall" xml:space="preserve">
     <value>Réinstaller</value>
   </data>
+  <data name="JournalSearch" xml:space="preserve">
+    <value>Filtrer (mots séparés par des virgules)</value>
+  </data>
+  <data name="JournalDetailed" xml:space="preserve">
+    <value>Détaillé</value>
+  </data>
+  <data name="JournalDetailedHint" xml:space="preserve">
+    <value>Enregistre chaque détail et les performances d'Android. À activer avant de reproduire un problème.</value>
+  </data>
+  <data name="JournalCopy" xml:space="preserve">
+    <value>Copier les lignes affichées</value>
+  </data>
+  <data name="JournalCopied" xml:space="preserve">
+    <value>Copié</value>
+  </data>
+  <data name="JournalForget" xml:space="preserve">
+    <value>Effacer avant un test</value>
+  </data>
+  <data name="JournalFolder" xml:space="preserve">
+    <value>Afficher le fichier complet</value>
+  </data>
+  <data name="JournalEmpty" xml:space="preserve">
+    <value>Aucune ligne ne correspond à ces filtres.</value>
+  </data>
+  <data name="Settings" xml:space="preserve">
+    <value>Paramètres</value>
+  </data>
+  <data name="Journal" xml:space="preserve">
+    <value>Journal</value>
+  </data>
+  <data name="SettingsMouse" xml:space="preserve">
+    <value>Souris</value>
+  </data>
+  <data name="RightClickGoesBack" xml:space="preserve">
+    <value>Clic droit pour revenir en arrière</value>
+  </data>
+  <data name="RightClickGoesBackHint" xml:space="preserve">
+    <value>Sinon, l'application reçoit le clic droit, que la plupart prennent pour un clic gauche.</value>
+  </data>
+  <data name="DragScrolls" xml:space="preserve">
+    <value>Faire défiler en glissant</value>
+  </data>
+  <data name="DragScrollsHint" xml:space="preserve">
+    <value>Maintenir le bouton gauche déplace le contenu, comme avec un doigt. Dans le champ de texte en cours de saisie, cela sélectionne le texte.</value>
+  </data>
+  <data name="SettingsAndroid" xml:space="preserve">
+    <value>Android</value>
+  </data>
+  <data name="KeepRunning" xml:space="preserve">
+    <value>Garder Android prêt</value>
+  </data>
+  <data name="KeepRunningHint" xml:space="preserve">
+    <value>Les applications s'ouvrent aussitôt et peuvent travailler en arrière-plan, mais Android conserve sa mémoire.</value>
+  </data>
+  <data name="IdleTime" xml:space="preserve">
+    <value>Arrêter Android après</value>
+  </data>
+  <data name="IdleTimeHint" xml:space="preserve">
+    <value>À partir de la fermeture de la dernière application.</value>
+  </data>
+  <data name="Minutes" xml:space="preserve">
+    <value>{0} min</value>
+  </data>
+  <data name="Gigabytes" xml:space="preserve">
+    <value>{0} Go</value>
+  </data>
+  <data name="Memory" xml:space="preserve">
+    <value>Mémoire pour Android</value>
+  </data>
+  <data name="MemoryHint" xml:space="preserve">
+    <value>Deux gigaoctets suffisent à la plupart des applications. S'applique au prochain démarrage d'Android.</value>
+  </data>
+  <data name="SettingsFailed" xml:space="preserve">
+    <value>Les paramètres ne peuvent pas être lus ou modifiés</value>
+  </data>
 </root>

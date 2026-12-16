@@ -7,7 +7,7 @@ using System.Text.Json.Nodes;
 namespace Vertolis.Setup;
 
 /// <summary>A conversation with the background program, which starts it if needed.</summary>
-internal sealed class Background : IAsyncDisposable
+internal sealed class BackgroundProgram : IAsyncDisposable
 {
     private const int MaxMessage = 1 << 20;
     private const int ConnectAttempts = 50;
@@ -15,9 +15,9 @@ internal sealed class Background : IAsyncDisposable
 
     private readonly NamedPipeClientStream pipe;
 
-    private Background(NamedPipeClientStream pipe) => this.pipe = pipe;
+    private BackgroundProgram(NamedPipeClientStream pipe) => this.pipe = pipe;
 
-    public static async Task<Background> ConnectAsync()
+    public static async Task<BackgroundProgram> ConnectAsync()
     {
         var pipe = new NamedPipeClientStream(
             ".", $"vertolis-{Environment.UserName}", PipeDirection.InOut, PipeOptions.Asynchronous);
@@ -26,7 +26,7 @@ internal sealed class Background : IAsyncDisposable
             try
             {
                 await pipe.ConnectAsync((int)ConnectPause.TotalMilliseconds);
-                return new Background(pipe);
+                return new BackgroundProgram(pipe);
             }
             catch (TimeoutException) when (attempt == 0)
             {
@@ -41,6 +41,17 @@ internal sealed class Background : IAsyncDisposable
 
     /// <summary>Opens an installed app, without waiting for it.</summary>
     public static void Launch(string package) => StartProgram("launch", package);
+
+    /// <summary>A request that has a single answer.</summary>
+    public static async Task<JsonNode?> AskAsync(JsonObject request)
+    {
+        await using var background = await ConnectAsync();
+        await background.SendAsync(request);
+        var reply = await background.ReceiveAsync();
+        return (string?)reply["error"] is { } error
+            ? throw new InvalidOperationException(error)
+            : reply["result"]?.DeepClone();
+    }
 
     public async Task SendAsync(JsonNode message)
     {

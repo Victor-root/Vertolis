@@ -11,7 +11,6 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
         <TitleBar x:Name="Header">
@@ -20,85 +19,27 @@
             </TitleBar.IconSource>
         </TitleBar>
 
-        <ScrollViewer Grid.Row="1" Padding="24,12,24,24" VerticalScrollBarVisibility="Auto">
-            <StackPanel Spacing="20">
-                <Grid ColumnSpacing="16">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-                    <Grid Width="72" Height="72">
-                        <Border
-                            x:Name="IconPlaceholder"
-                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                            BorderThickness="1"
-                            CornerRadius="16">
-                            <FontIcon
-                                FontSize="28"
-                                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                Glyph="&#xE7B8;" />
-                        </Border>
-                        <Image x:Name="Icon" />
-                    </Grid>
-                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                        <TextBlock
-                            x:Name="AppName"
-                            MaxLines="2"
-                            Style="{ThemeResource SubtitleTextBlockStyle}"
-                            TextTrimming="CharacterEllipsis"
-                            TextWrapping="Wrap" />
-                        <TextBlock
-                            x:Name="AppVersion"
-                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                            Style="{ThemeResource BodyTextBlockStyle}"
-                            TextWrapping="Wrap" />
-                    </StackPanel>
-                </Grid>
-
-                <StackPanel x:Name="Activity" Spacing="10" Visibility="Collapsed">
-                    <ProgressBar x:Name="ActivityProgress" Maximum="1" />
-                    <TextBlock
-                        x:Name="ActivityText"
-                        AutomationProperties.LiveSetting="Polite"
-                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                        Style="{ThemeResource BodyTextBlockStyle}"
-                        TextWrapping="Wrap" />
-                </StackPanel>
-
-                <InfoBar x:Name="Notice" IsClosable="False" />
-
-                <Expander
-                    x:Name="Permissions"
-                    HorizontalAlignment="Stretch"
-                    HorizontalContentAlignment="Stretch"
-                    Visibility="Collapsed">
-                    <StackPanel x:Name="PermissionList" Spacing="8" />
-                </Expander>
-            </StackPanel>
-        </ScrollViewer>
-
-        <Grid
-            Grid.Row="2"
-            Padding="24"
-            Background="{ThemeResource LayerFillColorDefaultBrush}"
-            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-            BorderThickness="0,1,0,0"
-            ColumnSpacing="8">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="*" />
-            </Grid.ColumnDefinitions>
-            <Button
-                x:Name="Accept"
-                HorizontalAlignment="Stretch"
-                Click="OnAccept"
-                Style="{ThemeResource AccentButtonStyle}" />
-            <Button
-                x:Name="Dismiss"
-                Grid.Column="1"
-                HorizontalAlignment="Stretch"
-                Click="OnDismiss" />
-        </Grid>
+        <NavigationView
+            x:Name="Pages"
+            Grid.Row="1"
+            IsBackButtonVisible="Collapsed"
+            IsPaneToggleButtonVisible="False"
+            IsSettingsVisible="False"
+            OpenPaneLength="220"
+            PaneDisplayMode="Left"
+            SelectionChanged="OnPageSelected">
+            <NavigationView.MenuItems>
+                <NavigationViewItem x:Name="SettingsItem">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE713;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="JournalItem">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE9D9;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+            </NavigationView.MenuItems>
+        </NavigationView>
     </Grid>
 </Window>

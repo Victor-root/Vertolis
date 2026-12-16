@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="Vertolis.Setup.SettingsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel MaxWidth="880" Padding="24,24,24,24" Spacing="4">
+            <TextBlock x:Name="Title" Margin="0,0,0,12" Style="{ThemeResource TitleTextBlockStyle}" />
+            <InfoBar
+                x:Name="Failure"
+                Margin="0,0,0,12"
+                IsClosable="False"
+                Severity="Error" />
+            <StackPanel x:Name="Rows" Spacing="4" />
+        </StackPanel>
+    </ScrollViewer>
+</Page>

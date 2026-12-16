@@ -93,4 +93,79 @@
   <data name="Reinstall" xml:space="preserve">
     <value>Reinstall</value>
   </data>
+  <data name="JournalSearch" xml:space="preserve">
+    <value>Filter (words separated by commas)</value>
+  </data>
+  <data name="JournalDetailed" xml:space="preserve">
+    <value>Detailed</value>
+  </data>
+  <data name="JournalDetailedHint" xml:space="preserve">
+    <value>Records every detail and the performance of Android. To be turned on before reproducing a problem.</value>
+  </data>
+  <data name="JournalCopy" xml:space="preserve">
+    <value>Copy the lines shown</value>
+  </data>
+  <data name="JournalCopied" xml:space="preserve">
+    <value>Copied</value>
+  </data>
+  <data name="JournalForget" xml:space="preserve">
+    <value>Clear before a test</value>
+  </data>
+  <data name="JournalFolder" xml:space="preserve">
+    <value>Show the complete file</value>
+  </data>
+  <data name="JournalEmpty" xml:space="preserve">
+    <value>No line matches these filters.</value>
+  </data>
+  <data name="Settings" xml:space="preserve">
+    <value>Settings</value>
+  </data>
+  <data name="Journal" xml:space="preserve">
+    <value>Journal</value>
+  </data>
+  <data name="SettingsMouse" xml:space="preserve">
+    <value>Mouse</value>
+  </data>
+  <data name="RightClickGoesBack" xml:space="preserve">
+    <value>Right click goes back</value>
+  </data>
+  <data name="RightClickGoesBackHint" xml:space="preserve">
+    <value>Otherwise the app receives the right click, which most apps take for a left click.</value>
+  </data>
+  <data name="DragScrolls" xml:space="preserve">
+    <value>Scroll by dragging</value>
+  </data>
+  <data name="DragScrollsHint" xml:space="preserve">
+    <value>Holding the left button moves the content, as a finger does. In the text field being edited, it selects text.</value>
+  </data>
+  <data name="SettingsAndroid" xml:space="preserve">
+    <value>Android</value>
+  </data>
+  <data name="KeepRunning" xml:space="preserve">
+    <value>Keep Android ready</value>
+  </data>
+  <data name="KeepRunningHint" xml:space="preserve">
+    <value>Apps open at once and can work in the background, but Android keeps its memory.</value>
+  </data>
+  <data name="IdleTime" xml:space="preserve">
+    <value>Stop Android after</value>
+  </data>
+  <data name="IdleTimeHint" xml:space="preserve">
+    <value>Counted from the moment when the last app is closed.</value>
+  </data>
+  <data name="Minutes" xml:space="preserve">
+    <value>{0} min</value>
+  </data>
+  <data name="Gigabytes" xml:space="preserve">
+    <value>{0} GB</value>
+  </data>
+  <data name="Memory" xml:space="preserve">
+    <value>Memory for Android</value>
+  </data>
+  <data name="MemoryHint" xml:space="preserve">
+    <value>Two gigabytes are enough for most apps. Applies the next time Android starts.</value>
+  </data>
+  <data name="SettingsFailed" xml:space="preserve">
+    <value>The settings cannot be read or changed</value>
+  </data>
 </root>
