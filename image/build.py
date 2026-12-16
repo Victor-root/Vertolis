@@ -163,18 +163,17 @@ class SuperImage:
 
     METADATA_OFFSET = 4096 * 3
     METADATA_MAGIC = 0x414C5030
+    METADATA_SPACE = 4 * MIB
 
     def __init__(self, tools, directory):
         self.tools = tools
         self.directory = directory
         self.partitions = []
         self.groups = []
-        self.size = 0
 
     def unpack(self, sparse_image):
         raw = self.directory / "super.raw"
         run(self.tools / "simg2img", sparse_image, raw)
-        self.size = raw.stat().st_size
         with open(raw, "rb") as image:
             self._read(image)
         raw.unlink()
@@ -210,8 +209,11 @@ class SuperImage:
         return self.directory / f"{partition}.img"
 
     def pack(self, target):
+        """Nothing is ever updated in place, so the image has no room to spare."""
+        contents = [image.stat().st_size for name, _ in self.partitions if (image := self.path(name)).exists()]
+        device_size = self.METADATA_SPACE + sum(-(-size // MIB) * MIB for size in contents)
         command = [self.tools / "lpmake", "--metadata-size", 65536, "--metadata-slots", 3]
-        command += ["--super-name", "super", "--virtual-ab", "--device", f"super:{self.size}"]
+        command += ["--super-name", "super", "--virtual-ab", "--device", f"super:{device_size}"]
         for name, size in self.groups:
             if name != "default":
                 command += ["--group", f"{name}:{size}"]
