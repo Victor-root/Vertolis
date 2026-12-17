@@ -3,22 +3,18 @@ using Windows.Foundation;
 namespace Vertolis.Setup;
 
 /// <summary>How the device of a format looks, in parts of the short side of its screen.</summary>
-/// <param name="Camera">The size of the hole of the camera in the screen, none if zero.</param>
-/// <param name="CameraTop">From the top of the screen to the camera.</param>
 /// <param name="Official">The picture of the real device, when one has exactly the shape of the screen.</param>
 internal sealed record DeviceLook(
     double Bezel,
     double Radius,
-    double Camera,
-    double CameraTop,
     bool HasBezelCamera,
     bool HasKeys,
     OfficialFrame? Official = null)
 {
-    private static readonly DeviceLook Phone = new(0.028, 0.1, 0.034, 0.028, false, true);
-    private static readonly DeviceLook Foldable = new(0.022, 0.045, 0, 0, false, true);
-    private static readonly DeviceLook Tablet = new(0.045, 0.03, 0, 0, true, false);
-    private static readonly DeviceLook Tv = new(0.012, 0.008, 0, 0, false, false);
+    private static readonly DeviceLook Phone = new(0.028, 0.1, false, true);
+    private static readonly DeviceLook Foldable = new(0.022, 0.045, false, true);
+    private static readonly DeviceLook Tablet = new(0.045, 0.03, true, false);
+    private static readonly DeviceLook Tv = new(0.012, 0.008, false, false);
 
     public static DeviceLook Of(string format) => format switch
     {
@@ -34,7 +30,7 @@ internal sealed record DeviceLook(
 
 /// <summary>A device as Android Studio draws it, see Assets/Frames/NOTICE.txt. In pixels of its picture.</summary>
 /// <param name="Name">Of its pictures: the device, black where the screen is, and what lies over the screen.</param>
-/// <param name="Radius">Of the corners of the screen, under the picture that lies over it.</param>
+/// <param name="Radius">Of the corners that cut the screen, as Android Studio cuts it under the picture that lies over it.</param>
 /// <param name="HasCover">Whether a picture lies over the screen, for its rounded corners.</param>
 /// <param name="HasCamera">Whether the camera shows through the screen, in a second picture.</param>
 internal sealed record OfficialFrame(string Name, Size Size, Rect Screen, double Radius, bool HasCover, bool HasCamera)
@@ -48,7 +44,7 @@ internal sealed record OfficialFrame(string Name, Size Size, Rect Screen, double
 
     public static readonly OfficialFrame Tv = new("tv", new Size(1955, 1177), new Rect(19, 16, 1920, 1080), 0, false, false);
 
-    public string Picture => Name + ".png";
+    public string Picture => "frame_" + Name + ".png";
 
     /// <summary>Turned to the left, as the pictures whose names end with "_turned".</summary>
     public OfficialFrame Turned() => this with
@@ -59,5 +55,8 @@ internal sealed record OfficialFrame(string Name, Size Size, Rect Screen, double
     };
 
     /// <summary>None if nothing lies over the screen.</summary>
-    public string? Cover(bool withCamera) => HasCover ? Name + (withCamera && HasCamera ? "_screen_camera.png" : "_screen.png") : null;
+    public string? Cover(bool withCamera) => HasCover ? "screen_" + Name + (withCamera && HasCamera ? "_camera.png" : ".png") : null;
+
+    /// <summary>The camera alone, for the screen without the device, if it has one.</summary>
+    public string? Lens => HasCamera ? "screen_" + Name + "_lens.png" : null;
 }

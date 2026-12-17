@@ -38,6 +38,7 @@ use crate::format::Format;
 use crate::format::Shape;
 use crate::format::WindowSize;
 use crate::format::fit;
+use crate::home::Cover;
 use crate::home::Home;
 use crate::home::same_proportions;
 use crate::journal;
@@ -97,6 +98,8 @@ pub struct Session {
     ports: Mutex<SharedPorts>,
     /// Since when the phone is recorded, if it is.
     recording: Cell<Option<Instant>>,
+    /// What the main window wants Android to draw over the phone.
+    home_cover: RefCell<Option<Cover>>,
 }
 
 #[derive(Default)]
@@ -123,6 +126,10 @@ struct Display {
     at_home: bool,
     /// Whether Android draws the navigation buttons of the phone that it shows.
     has_buttons: bool,
+    /// What Android draws over the phone that it shows.
+    cover: Option<Cover>,
+    /// The size of the window that the phone was last laid out for.
+    window: Option<Area>,
 }
 
 impl Session {
@@ -153,6 +160,7 @@ impl Session {
             notifications: RefCell::new(notifications),
             ports: Mutex::default(),
             recording: Cell::default(),
+            home_cover: RefCell::default(),
         }
     }
 
@@ -189,7 +197,7 @@ impl Session {
             "stopping": self.phase.get() == Phase::Stopping,
             "phone": self.has_phone(),
             "home": self.read(MAIN_DISPLAY, |known| known.at_home),
-            "turned": self.phone_shape().turned,
+            "turned": self.is_phone_turned(),
             "front": front,
             "recording": self.recording.get().filter(|_| is_running).map(|since| since.elapsed().as_secs()),
             "apps": self.library.lock().await.overview(),
@@ -323,13 +331,18 @@ impl Session {
         }
     }
 
-    /// A TV does not turn.
+    /// The phone turns in the main window only: a window of its own takes any shape, and Android would
+    /// not place its navigation buttons in a phone that is wider than tall.
     fn phone_shape(&self) -> Shape {
-        let format = self.phone_format.get();
         Shape {
-            format,
-            turned: self.phone_turned.get() && format != Format::Tv,
+            format: self.phone_format.get(),
+            turned: self.is_phone_turned() && self.read(MAIN_DISPLAY, |known| known.at_home),
         }
+    }
+
+    /// A TV does not turn.
+    fn is_phone_turned(&self) -> bool {
+        self.phone_turned.get() && self.phone_format.get() != Format::Tv
     }
 
     /// Turns the phone sideways, or back, and returns whether it is sideways.
@@ -385,19 +398,46 @@ impl Session {
     }
 
     /// Where the main window keeps room for the phone, or none while it does not show it.
-    pub fn set_home(&self, home: Option<Home>) {
+    pub fn set_home(self: &Rc<Self>, home: Option<Home>) {
         self.has_home.set(home.is_some());
+        // Without a place, the phone is hidden and Android keeps what covers it.
+        let cover = home.as_ref().map(|home| home.cover.clone());
+        let is_new_cover = cover
+            .as_ref()
+            .is_some_and(|cover| *self.home_cover.borrow() != *cover);
+        if let Some(cover) = cover {
+            self.home_cover.replace(cover);
+        }
         self.desktop.set_home(home);
+        // The window keeps its size, nothing else would tell Android.
+        if is_new_cover && self.is_phone_at_home() {
+            let session = self.clone();
+            spawn_local(async move {
+                if let Err(e) = session.cover_phone().await {
+                    log::warn!("the phone keeps what covered it: {e:#}");
+                }
+            });
+        }
+    }
+
+    async fn cover_phone(&self) -> Result<()> {
+        match self.read(MAIN_DISPLAY, |known| known.window) {
+            Some(window) => self
+                .lay_phone_out(&self.agent()?, MAIN_DISPLAY, window)
+                .await
+                .map(drop),
+            None => Ok(()),
+        }
     }
 
     /// Opens the whole phone in the main window of Vertolis, or in a window of its own, which comes to
     /// the front. It shows the home screen if it was closed.
     pub async fn open_phone(&self, at_home: bool) -> Result<()> {
         let _change = self.phone_changes.lock().await;
-        let shape = self.phone_shape();
         let at_home = at_home && self.has_home.get();
         self.desktop.embed(MAIN_DISPLAY, at_home);
         self.change(MAIN_DISPLAY, |known| known.at_home = at_home);
+        let shape = self.phone_shape();
         if self.read(MAIN_DISPLAY, |known| known.phone == Some(shape)) {
             // Its buttons may go to the main window or come back.
             if let Some(window) = self.desktop.show(MAIN_DISPLAY, self.phone()).await {
@@ -473,18 +513,20 @@ impl Session {
     }
 
     /// Gives the phone the largest screen of its format that fits in the window, and returns whether
-    /// it can be shown. In the main window, its place must first take the shape of the format.
+    /// it can be shown. In the main window, its place must first take the shape of the format, and
+    /// Android then takes exactly its size: a picture that the engine would stretch would be blurred.
     async fn lay_phone_out(&self, agent: &Agent, display: u32, window: Area) -> Result<bool> {
         let Some(shape) = self.read(display, |known| known.phone) else {
             return Ok(true);
         };
+        self.change(display, |known| known.window = Some(window));
         let shape = shape.size();
         let size = (window.width as i32, window.height as i32);
         let at_home = self.read(display, |known| known.at_home);
         if at_home && !same_proportions(shape, size) {
             return Ok(false);
         }
-        let (width, height) = fit(shape, size);
+        let (width, height) = if at_home { size } else { fit(shape, size) };
         if width == 0 || height == 0 {
             return Ok(false);
         }
@@ -494,16 +536,18 @@ impl Session {
             // Rounded down, so that no tablet falls under the size that makes it one.
             density: ANDROID_DPI * width as u32 / shape.0 as u32,
         };
+        let cover = self.home_cover.borrow().clone().filter(|_| at_home);
         if self.read(display, |known| {
-            known.area == Some(area) && known.has_buttons != at_home
+            known.area == Some(area) && known.has_buttons != at_home && known.cover == cover
         }) {
             return Ok(true);
         }
-        log::info!("the phone gets {area:?}, at home: {at_home}");
-        agent.show_phone(display, area, !at_home).await?;
+        log::info!("the phone gets {area:?}, at home: {at_home}, covered by {cover:?}");
+        agent.show_phone(display, area, !at_home, cover.as_ref()).await?;
         self.change(display, |known| {
             known.area = Some(area);
             known.has_buttons = !at_home;
+            known.cover = cover;
         });
         let part = Part {
             width: area.width as u16,

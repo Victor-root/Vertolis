@@ -36,6 +36,7 @@ use crate::app::App;
 use crate::clipboard::Copied;
 use crate::desktop::Area;
 use crate::desktop::Pointer;
+use crate::home::Cover;
 use crate::journal;
 use crate::keyboard::Keymap;
 use crate::library::InstalledApp;
@@ -300,9 +301,16 @@ impl Agent {
 
     /// Shows the whole phone with a screen of this size, in the top left corner of the display, with
     /// the navigation buttons of Android or without them.
-    pub async fn show_phone(&self, display: u32, area: Area, buttons: bool) -> Result<()> {
+    pub async fn show_phone(
+        &self,
+        display: u32,
+        area: Area,
+        buttons: bool,
+        cover: Option<&Cover>,
+    ) -> Result<()> {
         let mut request = with_area("show_phone", display, area);
         request["buttons"] = buttons.into();
+        request["cover"] = serde_json::to_value(cover)?;
         self.order(request).await
     }
 

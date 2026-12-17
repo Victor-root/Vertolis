@@ -23,6 +23,7 @@ class RequestHandler(
     private val adb = Adb(context)
     private val battery = Battery(context)
     private val capture = Capture(context)
+    private val cover = ScreenCover(context)
     val clipboard = Clipboard(context)
 
     init {
@@ -52,6 +53,7 @@ class RequestHandler(
                 )
             }
             "show_phone" -> done {
+                cover.show(request.optJSONObject("cover"))
                 windows.showPhone(
                     request.getInt("display"),
                     request.getInt("width"),
@@ -64,7 +66,10 @@ class RequestHandler(
             "screenshot" -> done { capture.screenshot(request.getInt("port")) }
             "start_recording" -> done { capture.startRecording() }
             "stop_recording" -> done { capture.stopRecording(request.getInt("port")) }
-            "hide_phone" -> done { windows.hidePhone() }
+            "hide_phone" -> done {
+                cover.show(null)
+                windows.hidePhone()
+            }
             "go_home" -> done { windows.goHome() }
             "ping" -> JSONObject()
             "counters" -> Counters.read()

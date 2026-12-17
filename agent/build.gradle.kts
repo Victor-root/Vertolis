@@ -14,6 +14,13 @@ android {
         versionName = "1"
     }
 
+    // The pictures of the devices that the desktop draws: their screens lie over Android. Only the
+    // desktop shows the devices themselves.
+    sourceSets["main"].assets.srcDir("../setup/Assets/Frames")
+    androidResources {
+        ignoreAssetsPattern = "!frame_*"
+    }
+
     lint {
         // Only the Vertolis image runs this app, which grants it system permissions.
         disable += listOf("ProtectedPermissions", "QueryAllPackagesPermission")

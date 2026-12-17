@@ -118,15 +118,7 @@
                                             Style="{StaticResource AccentButtonStyle}" />
                                     </StackPanel>
                                 </Grid>
-                                <!--  Seen through a hole in Android, like the camera of a real phone.  -->
-                                <Ellipse
-                                    x:Name="Camera"
-                                    HorizontalAlignment="Center"
-                                    VerticalAlignment="Top"
-                                    Fill="#050607"
-                                    Stroke="#1C2328"
-                                    StrokeThickness="1" />
-                                <!--  The rounded corners and the camera of a real device, as the engine lays them over Android.  -->
+                                <!--  The rounded corners and the camera of a real device, which Android draws too.  -->
                                 <Image
                                     x:Name="ScreenCover"
                                     IsHitTestVisible="False"

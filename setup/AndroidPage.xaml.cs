@@ -46,12 +46,13 @@ internal sealed partial class AndroidPage : Page
     /// <summary>Above the page, for the shadow of the drawn frame.</summary>
     private static readonly Vector3 Lifted = new(0, 0, 48);
     private const string FramesFolder = "ms-appx:///Assets/Frames/";
-    /// <summary>The color of the page around the phone, as 0xRRGGBB.</summary>
-    private const int LightPage = 0xF3F3F3;
-    private const int DarkPage = 0x202020;
+    /// <summary>How far the drawn corners of Android reach past the cut of its window, in pixels.</summary>
+    private const int CornerOverlap = 2;
     private readonly Dictionary<string, BitmapImage> frames = [];
-    /// <summary>The picture over the screen, if any.</summary>
+    /// <summary>The picture over the screen, if any, which Android draws too.</summary>
     private string? cover;
+    /// <summary>Android draws the rounded corners of the drawn device, of the color of its edge.</summary>
+    private bool hasDrawnCorners;
     private bool isRecording;
     private bool isTurned;
     private readonly Brush frameColor;
@@ -111,9 +112,10 @@ internal sealed partial class AndroidPage : Page
             button.Label = Texts.Get("Button_" + button.Tag);
             ToolTipService.SetToolTip(button, button.Label);
         }
-        SizeChanged += (_, args) => Arrange(args.NewSize.Width < NarrowPage);
+        SizeChanged += (_, _) => Arrange();
         LayoutUpdated += (_, _) => ReportPlace();
         Scroller.SizeChanged += (_, _) => FitPhone();
+        Preview.SizeChanged += (_, _) => FitPhone();
         Loaded += (_, _) =>
         {
             isShown = true;
@@ -131,6 +133,10 @@ internal sealed partial class AndroidPage : Page
 
     /// <summary>The main window, as Windows knows it.</summary>
     public nint Host { get; set; }
+
+    /// <summary>Where the screen is, from the corner of the inside of the main window, in pixels.</summary>
+    public (int X, int Y)? ScreenCorner =>
+        place?["screen"] is JsonObject screen ? ((int)screen["x"]!, (int)screen["y"]!) : null;
 
     /// <summary>Until the background program knows where the screen is, so that Android opens there.</summary>
     public async Task ReportPlaceAsync()
@@ -316,15 +322,19 @@ internal sealed partial class AndroidPage : Page
     /// <summary>In pixels from the corner of the inside of the main window.</summary>
     private JsonObject Place(double scale)
     {
+        var radius = (int)Math.Round(Display.CornerRadius.TopLeft * scale);
         return new JsonObject
         {
             ["window"] = Host,
             ["screen"] = Within(Display, null, scale),
             ["visible"] = Within(Scroller, null, scale),
-            ["cover"] = cover is null ? null : Path.Combine(AppContext.BaseDirectory, "Assets", "Frames", cover),
-            ["radius"] = (int)Math.Round(Display.CornerRadius.TopLeft * scale),
-            ["around"] = ActualTheme == ElementTheme.Dark ? DarkPage : LightPage,
-            ["camera"] = Camera.Visibility == Visibility.Visible ? Within(Camera, Display, scale) : null,
+            ["radius"] = hasDrawnCorners ? Math.Max(0, radius - CornerOverlap) : radius,
+            ["cover"] = (cover, hasDrawnCorners) switch
+            {
+                ({ } picture, _) => new JsonObject { ["picture"] = picture },
+                (null, true) => new JsonObject { ["radius"] = radius, ["color"] = Argb(((SolidColorBrush)frameColor).Color) },
+                _ => null,
+            },
         };
     }
 
@@ -381,6 +391,7 @@ internal sealed partial class AndroidPage : Page
         }
         var isFirst = format is null;
         format = name;
+        Arrange();
         Resize(Format.All.First(choice => choice.Name == name), isFirst);
     }
 
@@ -412,8 +423,10 @@ internal sealed partial class AndroidPage : Page
         {
             choice = choice.Turned();
         }
-        FrameImage.Visibility = ScreenCover.Visibility = Visibility.Collapsed;
-        cover = null;
+        FrameImage.Visibility = Visibility.Collapsed;
+        // Without the device, the screen has square corners, and the camera alone if any.
+        cover = hasFrame || !hasCamera ? null : (turned ? look.Official?.Turned() : look.Official)?.Lens;
+        ShowCover();
         Device.HorizontalAlignment = HorizontalAlignment.Center;
         Device.VerticalAlignment = VerticalAlignment.Center;
         Device.Margin = new Thickness(0);
@@ -428,17 +441,14 @@ internal sealed partial class AndroidPage : Page
         var (width, height) = (choice.Width * scale, choice.Height * scale);
         var side = Math.Min(width, height);
         var bezel = hasFrame ? Math.Max(MinimumBezel, look.Bezel * side) : 0;
-        var radius = look.Radius * side;
+        var radius = hasFrame ? look.Radius * side : 0;
+        hasDrawnCorners = radius > 0;
         Device.Padding = new Thickness(bezel);
         Device.CornerRadius = new CornerRadius(radius + bezel + Device.BorderThickness.Left);
         Display.CornerRadius = WallpaperFrame.CornerRadius = new CornerRadius(radius);
         Clock.Visibility = height < SmallSide - 40 ? Visibility.Collapsed : Visibility.Visible;
 
-        var camera = look.Camera * side;
-        (Camera.Width, Camera.Height) = (camera, camera);
-        Camera.Margin = new Thickness(0, look.CameraTop * side, 0, 0);
         // The drawing has its camera and its keys only upright.
-        Camera.Visibility = hasCamera && look.Camera > 0 && !turned ? Visibility.Visible : Visibility.Collapsed;
         var bezelCamera = Math.Min(BezelCameraSize, bezel * 0.45);
         (BezelCamera.Width, BezelCamera.Height) = (bezelCamera, bezelCamera);
         BezelCamera.Margin = new Thickness(0, (bezel - bezelCamera) / 2 + RimThickness, 0, 0);
@@ -461,8 +471,8 @@ internal sealed partial class AndroidPage : Page
         (FrameImage.Width, FrameImage.Height) = (official.Size.Width * scale, official.Size.Height * scale);
         FrameImage.Visibility = Visibility.Visible;
         cover = official.Cover(hasCamera);
-        ScreenCover.Source = cover is null ? null : Picture(cover);
-        ScreenCover.Visibility = cover is null ? Visibility.Collapsed : Visibility.Visible;
+        hasDrawnCorners = false;
+        ShowCover();
         // The pictures draw the frame, its keys and the camera.
         Device.HorizontalAlignment = HorizontalAlignment.Left;
         Device.VerticalAlignment = VerticalAlignment.Top;
@@ -471,13 +481,21 @@ internal sealed partial class AndroidPage : Page
         Device.BorderThickness = new Thickness(0);
         Device.Background = null;
         Device.Translation = default;
-        PowerKey.Visibility = VolumeKey.Visibility = BezelCamera.Visibility = Camera.Visibility = Visibility.Collapsed;
+        PowerKey.Visibility = VolumeKey.Visibility = BezelCamera.Visibility = Visibility.Collapsed;
         var radius = official.Radius * scale;
         Device.CornerRadius = Display.CornerRadius = WallpaperFrame.CornerRadius = new CornerRadius(radius);
         var (width, height) = (official.Screen.Width * scale, official.Screen.Height * scale);
         Clock.Visibility = height < SmallSide - 40 ? Visibility.Collapsed : Visibility.Visible;
         ResizeScreen(width, height, atOnce);
     }
+
+    private void ShowCover()
+    {
+        ScreenCover.Source = cover is null ? null : Picture(cover);
+        ScreenCover.Visibility = cover is null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private static long Argb(Color color) => (long)color.A << 24 | (long)color.R << 16 | (long)color.G << 8 | color.B;
 
     /// <summary>The phone is as large as the page allows, with its buttons under it.</summary>
     private (double Width, double Height) RoomForPhone() => (
@@ -538,13 +556,26 @@ internal sealed partial class AndroidPage : Page
         story.Children.Add(animation);
     }
 
-    /// <summary>One column when there is no room for two.</summary>
-    private void Arrange(bool isNarrow)
+    /// <summary>
+    /// One column when there is no room for two, the phone under the choices. A screen wider than tall
+    /// has the whole width, above them.
+    /// </summary>
+    private void Arrange()
     {
-        Grid.SetColumn(Choices, isNarrow ? 0 : 1);
-        Grid.SetColumnSpan(Choices, isNarrow ? 2 : 1);
-        Grid.SetRow(Preview, isNarrow ? 1 : 0);
-        Grid.SetColumnSpan(Preview, isNarrow ? 2 : 1);
+        var isWide = ShownFormat() is { } shown && shown.Width > shown.Height;
+        var isOneColumn = isWide || ActualWidth < NarrowPage;
+        Grid.SetColumn(Choices, isOneColumn ? 0 : 1);
+        Grid.SetColumnSpan(Choices, isOneColumn ? 2 : 1);
+        Grid.SetRow(Choices, isWide ? 1 : 0);
+        Grid.SetRow(Preview, isOneColumn && !isWide ? 1 : 0);
+        Grid.SetColumnSpan(Preview, isOneColumn ? 2 : 1);
+    }
+
+    /// <summary>The format as the phone shows it, turned or not.</summary>
+    private Format? ShownFormat()
+    {
+        var chosen = Format.All.FirstOrDefault(choice => choice.Name == format);
+        return chosen is not null && isTurned && chosen.CanTurn ? chosen.Turned() : chosen;
     }
 
     private void OnOpen(object sender, RoutedEventArgs e) => OpenPhone(atHome: true);
@@ -582,6 +613,7 @@ internal sealed partial class AndroidPage : Page
         if (turned != isTurned)
         {
             isTurned = turned;
+            Arrange();
             FitPhone();
         }
     }
