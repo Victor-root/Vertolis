@@ -441,4 +441,16 @@
   <data name="RootHint" xml:space="preserve">
     <value>An app with root access controls the whole of Android, including the data of the other apps. The KernelSU app, installed with this option, decides which ones have it. Applies from the next start of Android.</value>
   </data>
+  <data name="Notifications" xml:space="preserve">
+    <value>Notifications in Windows</value>
+  </data>
+  <data name="NotificationsHint" xml:space="preserve">
+    <value>Those of the apps appear like the ones of any program, while Android runs.</value>
+  </data>
+  <data name="SharedClipboard" xml:space="preserve">
+    <value>Shared clipboard</value>
+  </data>
+  <data name="SharedClipboardHint" xml:space="preserve">
+    <value>A text copied in Windows can be pasted in the apps, and the other way around.</value>
+  </data>
 </root>

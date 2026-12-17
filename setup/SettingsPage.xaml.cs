@@ -33,6 +33,8 @@ internal sealed partial class SettingsPage : Page
         ]);
         AddChoice("", "WindowSize", "window_size", Format.WindowSizes());
         AddSwitch("", "FrameCounter", "frame_counter");
+        AddSwitch("\uEA8F", "Notifications", "notifications");
+        AddSwitch("\uE8C8", "SharedClipboard", "shared_clipboard");
 
         AddSection("SettingsMouse");
         AddSwitch("", "RightClickGoesBack", "right_click_goes_back");

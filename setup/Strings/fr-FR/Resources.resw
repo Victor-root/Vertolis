@@ -441,4 +441,16 @@
   <data name="RootHint" xml:space="preserve">
     <value>Une application avec l'accès root contrôle tout Android, y compris les données des autres applications. L'application KernelSU, installée avec cette option, décide lesquelles l'obtiennent. S'applique au prochain démarrage d'Android.</value>
   </data>
+  <data name="Notifications" xml:space="preserve">
+    <value>Notifications dans Windows</value>
+  </data>
+  <data name="NotificationsHint" xml:space="preserve">
+    <value>Celles des applications s'affichent comme celles de n'importe quel programme, tant qu'Android fonctionne.</value>
+  </data>
+  <data name="SharedClipboard" xml:space="preserve">
+    <value>Presse-papiers partagé</value>
+  </data>
+  <data name="SharedClipboardHint" xml:space="preserve">
+    <value>Un texte copié dans Windows peut être collé dans les applications, et inversement.</value>
+  </data>
 </root>
