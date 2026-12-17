@@ -1,0 +1,4 @@
+<!-- Sideways, the status bar is lower, deeper in the rounded corners. -->
+<resources>
+    <dimen name="rounded_corner_content_padding">20dp</dimen>
+</resources>

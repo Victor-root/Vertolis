@@ -1,0 +1,4 @@
+<!-- The phone on the desktop has the rounded corners of a real one, which would cut the clock and the icons. -->
+<resources>
+    <dimen name="rounded_corner_content_padding">10dp</dimen>
+</resources>

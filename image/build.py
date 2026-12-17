@@ -311,11 +311,28 @@ def sign(build_tools, unsigned, signed):
     return signed
 
 
+def fallbacks(resources, screen):
+    """Where the files of a screen come from when the overlay has none of its own for it: the closest
+    smaller width, as Android would choose, then the general ones."""
+    width = re.match(r"sw(\d+)dp", screen)
+    smaller = sorted(
+        (int(found.group(1)), folder)
+        for folder in resources.glob("values-sw*dp*")
+        if (found := re.match(r"values-sw(\d+)dp", folder.name)) and width and int(found.group(1)) < int(width.group(1))
+    )
+    return [folder for _, folder in reversed(smaller)] + [resources / "values"]
+
+
 def build_overlay(build_tools, framework, name, work):
     source, compiled, linked = work / f"{name}-overlay", work / f"{name}.zip", work / f"{name}.apk"
     shutil.copytree(HERE / "overlays" / name, source)
     for screen in SCREENS:
-        shutil.copytree(source / "res/values", source / f"res/values-{screen}")
+        target = source / f"res/values-{screen}"
+        target.mkdir(exist_ok=True)
+        for folder in fallbacks(source / "res", screen):
+            for values in folder.glob("*.xml"):
+                if not (target / values.name).exists():
+                    shutil.copy(values, target)
     run(build_tools / "aapt2", "compile", "--dir", source / "res", "-o", compiled)
     run(build_tools / "aapt2", "link", "-o", linked, "--manifest", source / "AndroidManifest.xml",
         "-I", framework, "--min-sdk-version", 37, "--target-sdk-version", 37,

@@ -1,0 +1,4 @@
+<!-- Sideways, the camera is on the side. -->
+<resources>
+    <dimen name="status_bar_height_default">32dp</dimen>
+</resources>

@@ -5,6 +5,11 @@
 
     <!-- Only the whole phone in a window of its own shows it, see the buttonless overlay. -->
     <bool name="config_showNavigationBar">true</bool>
+    <!--
+        A phone that the user turns gets a display wider than tall, which Android does not turn: the bar
+        stays at the bottom, it would not find its place on the side.
+    -->
+    <bool name="config_navBarCanMove">false</bool>
 
     <!-- The desktop answers instead of the user, who may not even see Android. -->
     <string name="config_customAdbPublicKeyConfirmationComponent" translatable="false">org.vertolis.agent/org.vertolis.agent.AdbRequestActivity</string>

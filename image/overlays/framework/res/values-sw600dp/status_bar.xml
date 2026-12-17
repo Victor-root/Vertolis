@@ -1,0 +1,4 @@
+<!-- Tablets and TVs keep the status bar of Android, as they have no camera in their screen. -->
+<resources>
+    <dimen name="status_bar_height_default">24dp</dimen>
+</resources>

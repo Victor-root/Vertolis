@@ -11,11 +11,9 @@
     <dimen name="desktop_mode_fullscreen_decor_caption_horizontal_padding_hovered">0px</dimen>
     <dimen name="desktop_mode_fullscreen_decor_caption_horizontal_padding_touched">0px</dimen>
 
-    <!-- The phone on the desktop has the rounded corners of a real one, which would cut the clock and the icons. -->
-    <dimen name="rounded_corner_content_padding">18dp</dimen>
     <dimen name="status_bar_padding_start">16dp</dimen>
-    <!-- The icons on the right already keep room of their own. -->
-    <dimen name="status_bar_padding_end">0dp</dimen>
+    <!-- The icons on the right already keep some room of their own, this balances them with the clock. -->
+    <dimen name="status_bar_padding_end">4dp</dimen>
     <dimen name="status_bar_icons_padding_end">0dp</dimen>
 
     <!-- Copying says nothing on a desktop. -->

@@ -1,0 +1,8 @@
+<!--
+    Phones have the status bar of a real one, as tall as the camera is low: the camera of the main window
+    of Vertolis is in the middle of it, as on the phones that it shows. Sideways in values-land, tablets and
+    TVs in values-sw600dp.
+-->
+<resources>
+    <dimen name="status_bar_height_default">60dp</dimen>
+</resources>
