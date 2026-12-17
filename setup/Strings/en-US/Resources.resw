@@ -519,4 +519,16 @@
   <data name="AndroidIsOn" xml:space="preserve">
     <value>Android is on.</value>
   </data>
+  <data name="PhoneFrame" xml:space="preserve">
+    <value>Phone frame</value>
+  </data>
+  <data name="PhoneFrameHint" xml:space="preserve">
+    <value>Draws the frame of a phone around the screen of Android on the home page.</value>
+  </data>
+  <data name="PhoneCamera" xml:space="preserve">
+    <value>Phone camera</value>
+  </data>
+  <data name="PhoneCameraHint" xml:space="preserve">
+    <value>Draws the front camera, in the screen of phones and in the frame of tablets.</value>
+  </data>
 </root>

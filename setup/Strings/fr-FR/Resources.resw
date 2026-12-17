@@ -519,4 +519,16 @@
   <data name="AndroidIsOn" xml:space="preserve">
     <value>Android est allumé.</value>
   </data>
+  <data name="PhoneFrame" xml:space="preserve">
+    <value>Cadre du téléphone</value>
+  </data>
+  <data name="PhoneFrameHint" xml:space="preserve">
+    <value>Dessine le cadre d'un téléphone autour de l'écran d'Android sur l'accueil.</value>
+  </data>
+  <data name="PhoneCamera" xml:space="preserve">
+    <value>Caméra du téléphone</value>
+  </data>
+  <data name="PhoneCameraHint" xml:space="preserve">
+    <value>Dessine la caméra avant, dans l'écran des téléphones et dans le cadre des tablettes.</value>
+  </data>
 </root>

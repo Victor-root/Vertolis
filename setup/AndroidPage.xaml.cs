@@ -2,6 +2,8 @@ using System.Text.Json.Nodes;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Media.Animation;
 
 namespace Vertolis.Setup;
@@ -13,6 +15,15 @@ internal sealed partial class AndroidPage : Page
     private const double PreviewMargin = 24;
     private const double SmallestHeight = 360;
     private const double SmallSide = 280;
+    private const double MinimumBezel = 5;
+    private const double RimThickness = 1.5;
+    private const double BezelCameraSize = 7;
+    /// <summary>How far the keys stick out of the frame.</summary>
+    private const double KeyDepth = 3;
+    private const double PowerKeyPlace = 0.2;
+    private const double PowerKeyLength = 0.08;
+    private const double VolumeKeyPlace = 0.31;
+    private const double VolumeKeyLength = 0.14;
     private const double NarrowPage = 820;
     private const int MostIcons = 4;
     private const double IconSize = 44;
@@ -20,12 +31,22 @@ internal sealed partial class AndroidPage : Page
     private const string ReadyGlyph = "\uE8EA";
     private static readonly Duration Change = new(TimeSpan.FromMilliseconds(250));
     private static readonly TimeSpan ReportPause = TimeSpan.FromMilliseconds(20);
+    private static readonly Brush ScreenOff = new SolidColorBrush(Microsoft.UI.Colors.Black);
 
-    private readonly Dictionary<string, Button> cards = [];
+    private readonly Dictionary<string, FormatCard> cards = [];
     private string shownIcons = "";
     private string? format;
     private bool isAsking;
     private bool isShown;
+    private bool hasFrame = true;
+    private bool hasCamera;
+    /// <summary>The screen then shows Android, or what it does, instead of a picture.</summary>
+    private bool isAndroidOn;
+    private readonly Brush wallpaper = new ImageBrush
+    {
+        ImageSource = new BitmapImage(new Uri("ms-appx:///Assets/Wallpaper.jpg")),
+        Stretch = Stretch.UniformToFill,
+    };
     /// <summary>The place of the screen that the background program knows, and the newest one.</summary>
     private JsonNode? reportedPlace;
     private JsonNode? place;
@@ -43,6 +64,7 @@ internal sealed partial class AndroidPage : Page
         {
             AddCard(choice, index);
         }
+        Display.Background = wallpaper;
         OpenInWindowText.Text = Texts.Get("OpenInWindow");
         ToolTipService.SetToolTip(OpenInWindow, Texts.Get("OpenInWindow"));
         ShowHere.Content = Texts.Get("ShowHere");
@@ -84,7 +106,10 @@ internal sealed partial class AndroidPage : Page
         try
         {
             var settings = await BackgroundProgram.AskAsync(new JsonObject { ["type"] = "settings" });
-            Select((string)settings!["phone_format"]!);
+            hasFrame = (bool?)settings!["phone_frame"] ?? true;
+            hasCamera = (bool?)settings["phone_camera"] ?? false;
+            Select((string)settings["phone_format"]!);
+            FitPhone();
         }
         catch (Exception e)
         {
@@ -119,7 +144,21 @@ internal sealed partial class AndroidPage : Page
             _ => "AndroidIsOff",
         });
         ShowNotice(overview.IsStarting, overview.IsRunning && !isHere && !overview.IsStopping, isElsewhere);
+        ShowScreen(overview.IsRunning || overview.IsStarting);
         await ShowIconsAsync([.. overview.Apps.Take(MostIcons)]);
+    }
+
+    /// <summary>A picture of the phone while Android is off, a dark screen behind Android otherwise.</summary>
+    private void ShowScreen(bool isOn)
+    {
+        if (isOn == isAndroidOn && Display.Background is not null)
+        {
+            return;
+        }
+        isAndroidOn = isOn;
+        Display.Background = isOn ? ScreenOff : wallpaper;
+        Dock.Visibility = isOn ? Visibility.Collapsed : Visibility.Visible;
+        Clock.Opacity = isOn ? 0 : 1;
     }
 
     /// <summary>Over the screen, what Android does while it is not shown here.</summary>
@@ -160,28 +199,30 @@ internal sealed partial class AndroidPage : Page
         isReporting = false;
     }
 
+    /// <param name="container">Its corner is the origin, the one of the window if none.</param>
+    private static JsonObject Within(FrameworkElement element, UIElement? container, double scale)
+    {
+        var bounds = element.TransformToVisual(container)
+            .TransformBounds(new Windows.Foundation.Rect(0, 0, element.ActualWidth, element.ActualHeight));
+        return new JsonObject
+        {
+            ["x"] = (int)Math.Round(bounds.X * scale),
+            ["y"] = (int)Math.Round(bounds.Y * scale),
+            ["width"] = (int)Math.Round(bounds.Width * scale),
+            ["height"] = (int)Math.Round(bounds.Height * scale),
+        };
+    }
+
     /// <summary>In pixels from the corner of the inside of the main window.</summary>
     private JsonObject Place(double scale)
     {
-        JsonObject Pixels(FrameworkElement element)
-        {
-            var bounds = element.TransformToVisual(null)
-                .TransformBounds(new Windows.Foundation.Rect(0, 0, element.ActualWidth, element.ActualHeight));
-            return new JsonObject
-            {
-                ["x"] = (int)Math.Round(bounds.X * scale),
-                ["y"] = (int)Math.Round(bounds.Y * scale),
-                ["width"] = (int)Math.Round(bounds.Width * scale),
-                ["height"] = (int)Math.Round(bounds.Height * scale),
-            };
-        }
-
         return new JsonObject
         {
             ["window"] = Host,
-            ["screen"] = Pixels(Display),
-            ["visible"] = Pixels(Scroller),
+            ["screen"] = Within(Display, null, scale),
+            ["visible"] = Within(Scroller, null, scale),
             ["radius"] = (int)Math.Round(Display.CornerRadius.TopLeft * scale),
+            ["camera"] = Camera.Visibility == Visibility.Visible ? Within(Camera, Display, scale) : null,
         };
     }
 
@@ -207,30 +248,10 @@ internal sealed partial class AndroidPage : Page
         {
             FormatCards.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         }
-        var card = new Button
-        {
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            VerticalAlignment = VerticalAlignment.Stretch,
-            HorizontalContentAlignment = HorizontalAlignment.Left,
-            Padding = new Thickness(14, 9, 14, 10),
-            Content = new StackPanel
-            {
-                Children =
-                {
-                    new TextBlock { Text = choice.Title },
-                    new TextBlock
-                    {
-                        Text = choice.Screen,
-                        Style = (Style)Application.Current.Resources["HintStyle"],
-                    },
-                },
-            },
-        };
-        card.Click += (_, _) => Choose(choice.Name);
-        AutomationProperties.SetName(card, choice.Title);
-        Grid.SetRow(card, row);
-        Grid.SetColumn(card, index % 2);
-        FormatCards.Children.Add(card);
+        var card = new FormatCard(choice, () => Choose(choice.Name));
+        Grid.SetRow(card.Control, row);
+        Grid.SetColumn(card.Control, index % 2);
+        FormatCards.Children.Add(card.Control);
         cards.Add(choice.Name, card);
     }
 
@@ -254,12 +275,7 @@ internal sealed partial class AndroidPage : Page
     {
         foreach (var (other, card) in cards)
         {
-            var isChosen = other == name;
-            // The same room inside, whatever the thickness of the border.
-            card.BorderThickness = new Thickness(isChosen ? 2 : 1);
-            card.Padding = isChosen ? new Thickness(13, 8, 13, 9) : new Thickness(14, 9, 14, 10);
-            card.Style = (Style)Application.Current.Resources[isChosen ? "ChosenCardStyle" : "DefaultButtonStyle"];
-            AutomationProperties.SetItemStatus(card, isChosen ? Texts.Get("Chosen") : "");
+            card.IsChosen = other == name;
         }
         var isFirst = format is null;
         format = name;
@@ -283,27 +299,58 @@ internal sealed partial class AndroidPage : Page
         {
             return;
         }
+        var look = DeviceLook.Of(choice.Name);
+        Device.BorderThickness = new Thickness(hasFrame ? RimThickness : 0);
         var largestWidth = Math.Max(SmallSide, Preview.ActualWidth - 2 * PreviewMargin);
         var largestHeight = Math.Max(SmallestHeight, Scroller.ActualHeight - Columns.Padding.Top - Columns.Padding.Bottom - 2 * PreviewMargin);
-        var scale = Math.Min(largestWidth / choice.Width, largestHeight / choice.Height);
+        // The frame takes a part of the room, which depends on the size of the screen.
+        var roughScale = Math.Min(largestWidth / choice.Width, largestHeight / choice.Height);
+        var frame = hasFrame ? 2 * (look.Bezel * Math.Min(choice.Width, choice.Height) * roughScale + RimThickness) : 0;
+        var scale = Math.Min((largestWidth - frame) / choice.Width, (largestHeight - frame) / choice.Height);
         var (width, height) = (choice.Width * scale, choice.Height * scale);
-        Device.CornerRadius = new CornerRadius(choice.Name == "tv" ? 8 : width < height * 0.6 ? 34 : 20);
-        Display.CornerRadius = new CornerRadius(choice.Name == "tv" ? 3 : width < height * 0.6 ? 27 : 14);
+        var side = Math.Min(width, height);
+        var bezel = hasFrame ? Math.Max(MinimumBezel, look.Bezel * side) : 0;
+        var radius = look.Radius * side;
+        Device.Padding = new Thickness(bezel);
+        Device.CornerRadius = new CornerRadius(radius + bezel + Device.BorderThickness.Left);
+        Display.CornerRadius = new CornerRadius(radius);
         Clock.Visibility = height < SmallSide - 40 ? Visibility.Collapsed : Visibility.Visible;
-        if (atOnce)
+
+        var camera = look.Camera * side;
+        (Camera.Width, Camera.Height) = (camera, camera);
+        Camera.Margin = new Thickness(0, look.CameraTop * side, 0, 0);
+        Camera.Visibility = hasCamera && look.Camera > 0 ? Visibility.Visible : Visibility.Collapsed;
+        var bezelCamera = Math.Min(BezelCameraSize, bezel * 0.45);
+        (BezelCamera.Width, BezelCamera.Height) = (bezelCamera, bezelCamera);
+        BezelCamera.Margin = new Thickness(0, (bezel - bezelCamera) / 2 + RimThickness, 0, 0);
+        BezelCamera.Visibility = hasCamera && hasFrame && look.HasBezelCamera ? Visibility.Visible : Visibility.Collapsed;
+        PlaceKey(PowerKey, hasFrame && look.HasKeys, height + 2 * bezel, PowerKeyPlace, PowerKeyLength);
+        PlaceKey(VolumeKey, hasFrame && look.HasKeys, height + 2 * bezel, VolumeKeyPlace, VolumeKeyLength);
+
+        // While Android shows in it, the screen takes its new size at once, as Android does.
+        if (atOnce || isAndroidOn)
         {
-            (Device.Width, Device.Height) = (width, height);
+            (Display.Width, Display.Height) = (width, height);
             return;
         }
         var story = new Storyboard();
-        Animate(story, "Width", Device.Width, width);
-        Animate(story, "Height", Device.Height, height);
+        Animate(story, "Width", Display.Width, width);
+        Animate(story, "Height", Display.Height, height);
         story.Completed += (_, _) =>
         {
             story.Stop();
-            (Device.Width, Device.Height) = (width, height);
+            (Display.Width, Display.Height) = (width, height);
         };
         story.Begin();
+    }
+
+    /// <param name="place">From the top of the frame, in parts of its height, like the length.</param>
+    private static void PlaceKey(Border key, bool isShown, double frameHeight, double place, double length)
+    {
+        key.Visibility = isShown ? Visibility.Visible : Visibility.Collapsed;
+        key.Width = KeyDepth;
+        key.Height = length * frameHeight;
+        key.Margin = new Thickness(0, place * frameHeight, -KeyDepth, 0);
     }
 
     private void Animate(Storyboard story, string property, double from, double to)
@@ -316,7 +363,7 @@ internal sealed partial class AndroidPage : Page
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut },
             EnableDependentAnimation = true,
         };
-        Storyboard.SetTarget(animation, Device);
+        Storyboard.SetTarget(animation, Display);
         Storyboard.SetTargetProperty(animation, property);
         story.Children.Add(animation);
     }

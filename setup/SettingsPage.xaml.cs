@@ -24,6 +24,8 @@ internal sealed partial class SettingsPage : Page
 
         AddSection("SettingsLook");
         AddSwitch("", "FollowWindowsColor", "follow_windows_color", useWindowsColor);
+        AddSwitch("\uE8EA", "PhoneFrame", "phone_frame");
+        AddSwitch("\uE722", "PhoneCamera", "phone_camera");
 
         AddSection("SettingsApps");
         AddChoice("", "OpenIn", "open_in",

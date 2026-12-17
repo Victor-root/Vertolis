@@ -23,74 +23,100 @@
                 </Grid.RowDefinitions>
 
                 <Grid x:Name="Preview" MinHeight="420" VerticalAlignment="Center">
-                    <Border
-                        x:Name="Device"
+                    <Grid
+                        x:Name="Body"
                         HorizontalAlignment="Center"
-                        VerticalAlignment="Center"
-                        Background="#101413"
-                        Padding="7"
-                        Translation="0,0,48">
-                        <Border.Shadow>
-                            <ThemeShadow />
-                        </Border.Shadow>
-                        <Grid x:Name="Display">
-                            <Grid.Background>
-                                <ImageBrush ImageSource="ms-appx:///Assets/Wallpaper.jpg" Stretch="UniformToFill" />
-                            </Grid.Background>
-                            <StackPanel x:Name="Clock" Margin="20,26,20,0" Spacing="2">
-                                <TextBlock
-                                    x:Name="Time"
-                                    FontFamily="Segoe UI Variable Display"
-                                    FontSize="44"
-                                    FontWeight="Light"
-                                    Foreground="White"
-                                    LineHeight="48" />
-                                <TextBlock x:Name="Day" FontSize="14" Foreground="White" />
-                            </StackPanel>
-                            <StackPanel
-                                x:Name="Dock"
-                                Margin="0,0,0,20"
-                                HorizontalAlignment="Center"
-                                VerticalAlignment="Bottom"
-                                Orientation="Horizontal"
-                                Spacing="14" />
-                            <!--  The engine lays Android over this screen when it shows here.  -->
-                            <Grid
-                                x:Name="Notice"
-                                Background="#C7101413"
-                                Visibility="Collapsed">
-                                <StackPanel
-                                    MaxWidth="240"
-                                    Padding="20"
-                                    HorizontalAlignment="Center"
-                                    VerticalAlignment="Center"
-                                    Spacing="14">
-                                    <ProgressRing
-                                        x:Name="NoticeRing"
-                                        Width="32"
-                                        Height="32"
-                                        Foreground="White"
-                                        IsActive="False" />
-                                    <FontIcon
-                                        x:Name="NoticeIcon"
-                                        FontSize="30"
-                                        Foreground="White"
-                                        Glyph="&#xE8A7;" />
+                        VerticalAlignment="Center">
+                        <!--  The keys stick out of the right edge, behind the frame.  -->
+                        <Border
+                            x:Name="PowerKey"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Top"
+                            Background="{StaticResource DeviceEdgeBrush}"
+                            CornerRadius="0,2,2,0" />
+                        <Border
+                            x:Name="VolumeKey"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Top"
+                            Background="{StaticResource DeviceEdgeBrush}"
+                            CornerRadius="0,2,2,0" />
+                        <Border
+                            x:Name="Device"
+                            Background="#0B0D0E"
+                            BorderBrush="{StaticResource DeviceRimBrush}"
+                            Translation="0,0,48">
+                            <Border.Shadow>
+                                <ThemeShadow />
+                            </Border.Shadow>
+                            <Grid x:Name="Display">
+                                <StackPanel x:Name="Clock" Margin="20,26,20,0" Spacing="2">
                                     <TextBlock
-                                        x:Name="NoticeText"
-                                        AutomationProperties.LiveSetting="Polite"
+                                        x:Name="Time"
+                                        FontFamily="Segoe UI Variable Display"
+                                        FontSize="44"
+                                        FontWeight="Light"
                                         Foreground="White"
-                                        TextAlignment="Center"
-                                        TextWrapping="Wrap" />
-                                    <Button
-                                        x:Name="ShowHere"
-                                        HorizontalAlignment="Center"
-                                        Click="OnShowHere"
-                                        Style="{StaticResource AccentButtonStyle}" />
+                                        LineHeight="48" />
+                                    <TextBlock x:Name="Day" FontSize="14" Foreground="White" />
                                 </StackPanel>
+                                <StackPanel
+                                    x:Name="Dock"
+                                    Margin="0,0,0,20"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Bottom"
+                                    Orientation="Horizontal"
+                                    Spacing="14" />
+                                <!--  The engine lays Android over this screen when it shows here.  -->
+                                <Grid
+                                    x:Name="Notice"
+                                    Background="#C7101413"
+                                    Visibility="Collapsed">
+                                    <StackPanel
+                                        MaxWidth="240"
+                                        Padding="20"
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Center"
+                                        Spacing="14">
+                                        <ProgressRing
+                                            x:Name="NoticeRing"
+                                            Width="32"
+                                            Height="32"
+                                            Foreground="White"
+                                            IsActive="False" />
+                                        <FontIcon
+                                            x:Name="NoticeIcon"
+                                            FontSize="30"
+                                            Foreground="White"
+                                            Glyph="&#xE8A7;" />
+                                        <TextBlock
+                                            x:Name="NoticeText"
+                                            AutomationProperties.LiveSetting="Polite"
+                                            Foreground="White"
+                                            TextAlignment="Center"
+                                            TextWrapping="Wrap" />
+                                        <Button
+                                            x:Name="ShowHere"
+                                            HorizontalAlignment="Center"
+                                            Click="OnShowHere"
+                                            Style="{StaticResource AccentButtonStyle}" />
+                                    </StackPanel>
+                                </Grid>
+                                <!--  Seen through a hole in Android, like the camera of a real phone.  -->
+                                <Ellipse
+                                    x:Name="Camera"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Top"
+                                    Fill="#050607"
+                                    Stroke="#1C2328"
+                                    StrokeThickness="1" />
                             </Grid>
-                        </Grid>
-                    </Border>
+                        </Border>
+                        <Ellipse
+                            x:Name="BezelCamera"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Top"
+                            Fill="#1A2024" />
+                    </Grid>
                 </Grid>
 
                 <StackPanel x:Name="Choices" Grid.Column="1" VerticalAlignment="Center">

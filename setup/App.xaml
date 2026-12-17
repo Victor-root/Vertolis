@@ -21,12 +21,26 @@
                 TargetType="TextBlock">
                 <Setter Property="Margin" Value="0,24,0,8" />
             </Style>
-            <Style
-                x:Key="ChosenCardStyle"
-                BasedOn="{StaticResource DefaultButtonStyle}"
-                TargetType="Button">
-                <Setter Property="BorderBrush" Value="{ThemeResource AccentFillColorDefaultBrush}" />
-            </Style>
+            <!--  The accent fading to a darker tone of itself, under white text, in both themes.  -->
+            <LinearGradientBrush x:Key="ChosenFill" StartPoint="0,0" EndPoint="1,1">
+                <GradientStop Offset="0" Color="{ThemeResource SystemAccentColor}" />
+                <GradientStop Offset="1" Color="{ThemeResource SystemAccentColorDark2}" />
+            </LinearGradientBrush>
+            <LinearGradientBrush x:Key="ChosenFillPointerOver" StartPoint="0,0" EndPoint="1,1">
+                <GradientStop Offset="0" Color="{ThemeResource SystemAccentColorLight1}" />
+                <GradientStop Offset="1" Color="{ThemeResource SystemAccentColorDark1}" />
+            </LinearGradientBrush>
+            <LinearGradientBrush x:Key="ChosenFillPressed" StartPoint="0,0" EndPoint="1,1">
+                <GradientStop Offset="0" Color="{ThemeResource SystemAccentColorDark1}" />
+                <GradientStop Offset="1" Color="{ThemeResource SystemAccentColorDark3}" />
+            </LinearGradientBrush>
+            <!--  The phone drawn on the home page, the same in both themes.  -->
+            <LinearGradientBrush x:Key="DeviceRimBrush" StartPoint="0,0" EndPoint="1,1">
+                <GradientStop Offset="0" Color="#6A7075" />
+                <GradientStop Offset="0.45" Color="#2A2F33" />
+                <GradientStop Offset="1" Color="#565C61" />
+            </LinearGradientBrush>
+            <SolidColorBrush x:Key="DeviceEdgeBrush" Color="#3B4044" />
             <Style x:Key="CardStyle" TargetType="Grid">
                 <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
                 <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
