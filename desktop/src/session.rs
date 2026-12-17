@@ -452,6 +452,7 @@ impl Session {
             known.phone = Some(shape);
             // Its size changes on the way, only the last one matters.
             known.is_held = true;
+            known.wanted = None;
         });
         let opened = async {
             let window = self
@@ -466,6 +467,11 @@ impl Session {
         }
         .await;
         self.change(MAIN_DISPLAY, |known| known.is_held = false);
+        // In the main window, its place takes the new shape on the way.
+        let opened = match (opened, self.read(MAIN_DISPLAY, |known| known.wanted)) {
+            (Ok(_), Some(window)) => self.lay_phone_out(&agent, MAIN_DISPLAY, window).await,
+            (opened, _) => opened,
+        };
         match &opened {
             Ok(is_ready) => {
                 // Otherwise its place in the main window is about to take the shape of the format.
@@ -474,12 +480,15 @@ impl Session {
                 }
                 log::info!("the phone opened in {} ms", started.elapsed().as_millis());
             }
-            Err(_) => {
+            Err(error) => {
+                log::warn!("the phone did not open: {error:#}");
                 self.change(MAIN_DISPLAY, |known| {
                     known.phone = None;
                     known.at_home = false;
                     known.area = None;
                 });
+                // Its window would show the whole display of Android.
+                self.desktop.hide(MAIN_DISPLAY);
                 self.desktop.embed(MAIN_DISPLAY, false);
                 // Android may have done a part of it.
                 let _ = agent.hide_phone().await;

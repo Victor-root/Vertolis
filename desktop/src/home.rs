@@ -131,8 +131,9 @@ impl Home {
     }
 }
 
-/// How far apart proportions may be, in parts of one.
-const SAME_PROPORTIONS: f64 = 0.02;
+/// How far apart proportions may be, in parts of one: as far as rounding to whole pixels takes them, less
+/// than two formats are.
+const SAME_PROPORTIONS: f64 = 0.006;
 
 /// Whether the window, if it shows something, would be given a new shape.
 fn changes_proportions(handle: HWND, width: i32, height: i32) -> bool {
