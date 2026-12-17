@@ -207,6 +207,10 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
   EndVertolis;
+  { An older version may refuse the settings of a newer one. }
+  if Change = Downgrade then
+    RenameFile(ExpandConstant('{localappdata}\Vertolis\settings.json'),
+      ExpandConstant('{localappdata}\Vertolis\settings.newer.json'));
 end;
 
 { The hypervisor may already run for the security of Windows, the feature is then not needed. }

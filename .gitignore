@@ -10,3 +10,4 @@
 /desktop/target/
 /setup/bin/
 /setup/obj/
+__pycache__/
