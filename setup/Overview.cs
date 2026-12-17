@@ -51,12 +51,14 @@ internal sealed record InstalledApp(
         app["details"] is { } details ? AppDetails.From(details) : null);
 }
 
+/// <param name="IsTranslated">Runs through the ARM translator.</param>
 internal sealed record AppDetails(
     long Installed,
     long Updated,
     long AppSize,
     long DataSize,
     long CacheSize,
+    bool IsTranslated,
     IReadOnlyList<Permission> Permissions)
 {
     public long TotalSize => AppSize + DataSize + CacheSize;
@@ -67,13 +69,14 @@ internal sealed record AppDetails(
         (long)details["app_size"]!,
         (long)details["data_size"]!,
         (long)details["cache_size"]!,
+        (bool?)details["translated"] ?? false,
         [.. details["permissions"]!.AsArray().Select(permission => Permission.From(permission!))]);
 
     /// <summary>The permissions are compared one by one, unlike what a record does with a list.</summary>
     public bool Equals(AppDetails? other) =>
         other is not null
-        && (Installed, Updated, AppSize, DataSize, CacheSize)
-            == (other.Installed, other.Updated, other.AppSize, other.DataSize, other.CacheSize)
+        && (Installed, Updated, AppSize, DataSize, CacheSize, IsTranslated)
+            == (other.Installed, other.Updated, other.AppSize, other.DataSize, other.CacheSize, other.IsTranslated)
         && Permissions.SequenceEqual(other.Permissions);
 
     public override int GetHashCode() => HashCode.Combine(Installed, Updated, TotalSize);

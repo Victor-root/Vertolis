@@ -65,6 +65,11 @@ internal sealed class TranslatorSwitch
     {
         try
         {
+            if (!isOn && await TranslatedAppsAsync() is { Count: > 0 } apps && !await ConfirmOffAsync(apps))
+            {
+                choice.Show(true);
+                return;
+            }
             if (isOn && !await HasTranslatorAsync())
             {
                 choice.Show(false);
@@ -85,6 +90,28 @@ internal sealed class TranslatorSwitch
 
     private static async Task<bool> HasTranslatorAsync() =>
         (bool)(await BackgroundProgram.AskAsync(new JsonObject { ["type"] = "has_translator" }))!;
+
+    private static async Task<List<string>> TranslatedAppsAsync() =>
+        [.. (await Overview.ReadAsync()).Apps.Where(app => app.Details?.IsTranslated == true).Select(app => app.Label)];
+
+    /// <summary>Android uninstalls these apps when it starts without the translator.</summary>
+    private async Task<bool> ConfirmOffAsync(List<string> apps)
+    {
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Control.XamlRoot,
+            Title = Texts.Get("TranslatorOffQuestion"),
+            Content = new TextBlock
+            {
+                Text = Texts.Get("TranslatorOffWarning", string.Join(", ", apps)),
+                TextWrapping = TextWrapping.Wrap,
+            },
+            PrimaryButtonText = Texts.Get("TurnOffAnyway"),
+            CloseButtonText = Texts.Get("Cancel"),
+            DefaultButton = ContentDialogButton.Close,
+        };
+        return await dialog.ShowAsync() == ContentDialogResult.Primary;
+    }
 
     private async Task<bool> ConfirmAsync()
     {

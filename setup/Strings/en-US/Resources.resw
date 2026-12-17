@@ -492,4 +492,13 @@
   <data name="Percent" xml:space="preserve">
     <value>{0}%</value>
   </data>
+  <data name="TranslatorOffQuestion" xml:space="preserve">
+    <value>Turn ARM apps off?</value>
+  </data>
+  <data name="TranslatorOffWarning" xml:space="preserve">
+    <value>These apps only work with the translator. Android uninstalls them the next time it starts without it: {0}.</value>
+  </data>
+  <data name="TurnOffAnyway" xml:space="preserve">
+    <value>Turn off anyway</value>
+  </data>
 </root>

@@ -10,6 +10,9 @@ import java.util.zip.ZipFile
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** The processor whose apps Android can open with the translator. */
+const val TRANSLATED_PROCESSOR = "arm64-v8a"
+
 /** An app received from the desktop, as a single APK or as a bundle of them. */
 class PackageFile(private val context: Context, private val directory: File, received: File) {
 
@@ -53,7 +56,7 @@ class PackageFile(private val context: Context, private val directory: File, rec
         )
         return when {
             processors.isNotEmpty() && Build.SUPPORTED_ABIS.none { it in processors } ->
-                if (TRANSLATED in processors) "processor" else "old_processor"
+                if (TRANSLATED_PROCESSOR in processors) "processor" else "old_processor"
             minimumSdk > Build.VERSION.SDK_INT -> "android_version"
             installed == null -> null
             !hasSameSigner() -> "signature"
@@ -112,9 +115,6 @@ class PackageFile(private val context: Context, private val directory: File, rec
 
     private companion object {
         const val DETAILS = PackageManager.GET_PERMISSIONS or PackageManager.GET_SIGNING_CERTIFICATES
-
-        /** The processor whose apps Android can open with the translator. */
-        const val TRANSLATED = "arm64-v8a"
         val NATIVE_LIBRARY = Regex("lib/([^/]+)/[^/]+\\.so")
 
         /** Google's bundles also hold whole apps, for old versions of Android. */

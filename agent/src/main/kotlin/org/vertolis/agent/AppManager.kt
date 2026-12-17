@@ -5,6 +5,7 @@ import android.app.ActivityManager
 import android.app.AppOpsManager
 import android.app.usage.StorageStatsManager
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.content.pm.IPackageDataObserver
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
@@ -12,6 +13,7 @@ import android.content.pm.PermissionInfo
 import android.os.Process
 import android.os.UserHandle
 import android.os.storage.StorageManager
+import java.lang.reflect.Field
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
@@ -39,6 +41,8 @@ class AppManager(private val context: Context) {
             .put("cache_size", stats.cacheBytes)
             // Android counts the cache in the data.
             .put("data_size", stats.dataBytes - stats.cacheBytes)
+            // Android deletes such an app when it starts without the translator.
+            .put("translated", PRIMARY_PROCESSOR.get(info.applicationInfo) == TRANSLATED_PROCESSOR)
             .put(
                 "permissions",
                 JSONArray(
@@ -132,6 +136,9 @@ class AppManager(private val context: Context) {
             Manifest.permission.REQUEST_INSTALL_PACKAGES to "android:request_install_packages",
             Manifest.permission.SYSTEM_ALERT_WINDOW to AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW,
         )
+
+        /** Not in the public SDK. */
+        val PRIMARY_PROCESSOR: Field = ApplicationInfo::class.java.getField("primaryCpuAbi")
 
         // These methods are not in the public SDK.
         val FORCE_STOP = ActivityManager::class.java.getMethod("forceStopPackage", String::class.java)
