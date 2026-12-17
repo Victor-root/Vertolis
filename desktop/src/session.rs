@@ -314,6 +314,10 @@ impl Session {
             .format(self.phone_format.get())
     }
 
+    pub fn is_phone_at_home(&self) -> bool {
+        self.read(MAIN_DISPLAY, |known| known.at_home)
+    }
+
     pub fn has_home(&self) -> bool {
         self.has_home.get()
     }

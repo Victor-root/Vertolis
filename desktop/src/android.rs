@@ -120,6 +120,15 @@ impl Android {
                 self.stop().await?;
                 Ok(Value::Null)
             }
+            Request::Restart => {
+                let at_home = self.session.is_phone_at_home();
+                self.stop().await?;
+                self.started().await?;
+                if at_home {
+                    self.session.open_phone(true).await?;
+                }
+                Ok(Value::Null)
+            }
             _ => bail!("this request is not for Android"),
         }
     }

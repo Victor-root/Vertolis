@@ -82,6 +82,8 @@ pub enum Request {
     ChangeSettings(serde_json::Map<String, serde_json::Value>),
     Status,
     Stop,
+    /// Stops Android and starts it again, with the phone where it was.
+    Restart,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
