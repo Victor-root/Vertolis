@@ -25,7 +25,8 @@ impl Format {
             Self::Foldable => (707, 823),
             Self::SmallTablet => (1007, 601),
             Self::Tablet => (1280, 800),
-            Self::Tv => (960, 540),
+            // Any lower, Android would take it for a phone held sideways.
+            Self::Tv => (1067, 600),
         }
     }
 }

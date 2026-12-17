@@ -305,7 +305,8 @@ impl Session {
         let area = Area {
             width: width as u32,
             height: height as u32,
-            density: (ANDROID_DPI * width as u32).div_ceil(shape.0 as u32),
+            // Rounded down, so that no tablet falls under the size that makes it one.
+            density: ANDROID_DPI * width as u32 / shape.0 as u32,
         };
         if self.change(display, |known| known.area.replace(area)) == Some(area) {
             return Ok(());
@@ -515,13 +516,13 @@ impl Session {
 
     /// An Android that starts later reads the settings by itself.
     pub async fn use_settings(&self, settings: &Settings) -> Result<()> {
-        self.phone_format.set(settings.phone_format);
+        let has_other_format = self.phone_format.replace(settings.phone_format) != settings.phone_format;
         self.window_size.set(settings.window_size);
         let Ok(agent) = self.agent() else {
             return Ok(());
         };
         agent.use_settings(settings).await?;
-        match self.has_phone() {
+        match self.has_phone() && has_other_format {
             true => self.open_phone().await,
             false => Ok(()),
         }
