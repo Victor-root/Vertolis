@@ -51,6 +51,9 @@ internal sealed partial class SettingsPage : Page
             "memory_mib",
             new ChoiceList(MemoryMib.Select(mib => new Choice(mib, Gigabytes(mib))), Saver("memory_mib")),
             Gigabytes);
+        var translator = new TranslatorSwitch(isOn => Saver("arm_apps")(isOn), ShowFailure);
+        updates.Add(settings => translator.Show((bool)settings["arm_apps"]!));
+        group.Add(new SettingRow("\uF2B7", "ArmApps", translator.Control));
         AddSwitch("\uE72E", "Root", "root");
 
         AddSection("SettingsNetwork");

@@ -58,7 +58,7 @@
     <value>Something went wrong</value>
   </data>
   <data name="Problem_processor" xml:space="preserve">
-    <value>It is made only for the ARM processors of phones, and this computer has another kind of processor.</value>
+    <value>It is made only for the ARM processors of phones, and this computer has another kind of processor. The “ARM apps” setting lets Android open most of these apps.</value>
   </data>
   <data name="Problem_android_version" xml:space="preserve">
     <value>It needs a newer version of Android.</value>
@@ -455,5 +455,29 @@
   </data>
   <data name="AndroidStops" xml:space="preserve">
     <value>Android is stopping…</value>
+  </data>
+  <data name="ArmApps" xml:space="preserve">
+    <value>ARM apps</value>
+  </data>
+  <data name="ArmAppsHint" xml:space="preserve">
+    <value>Also opens the apps made only for the ARM processors of phones, often more slowly than the others. Applies the next time Android starts.</value>
+  </data>
+  <data name="TranslatorQuestion" xml:space="preserve">
+    <value>Download the translator?</value>
+  </data>
+  <data name="TranslatorPurpose" xml:space="preserve">
+    <value>Most apps work without it. A few exist only for the ARM processors of phones, and Android can translate them while they run.</value>
+  </data>
+  <data name="TranslatorOrigin" xml:space="preserve">
+    <value>The translator belongs to Google and is not part of Vertolis. It is downloaded from Google under the terms of the Android SDK: about 470 MB to receive, of which 35 MB are kept.</value>
+  </data>
+  <data name="TranslatorTerms" xml:space="preserve">
+    <value>Terms of the Android SDK</value>
+  </data>
+  <data name="AcceptAndDownload" xml:space="preserve">
+    <value>Accept and download</value>
+  </data>
+  <data name="Problem_old_processor" xml:space="preserve">
+    <value>It is made only for older processors, which Android no longer supports here.</value>
   </data>
 </root>

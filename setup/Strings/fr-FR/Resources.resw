@@ -58,7 +58,7 @@
     <value>Une erreur est survenue</value>
   </data>
   <data name="Problem_processor" xml:space="preserve">
-    <value>Elle est prévue uniquement pour les processeurs ARM des téléphones, et cet ordinateur possède un autre type de processeur.</value>
+    <value>Elle est prévue uniquement pour les processeurs ARM des téléphones, et cet ordinateur possède un autre type de processeur. Le réglage « Applications ARM » permet à Android d'ouvrir la plupart de ces applications.</value>
   </data>
   <data name="Problem_android_version" xml:space="preserve">
     <value>Elle nécessite une version plus récente d'Android.</value>
@@ -455,5 +455,29 @@
   </data>
   <data name="AndroidStops" xml:space="preserve">
     <value>Android s'arrête…</value>
+  </data>
+  <data name="ArmApps" xml:space="preserve">
+    <value>Applications ARM</value>
+  </data>
+  <data name="ArmAppsHint" xml:space="preserve">
+    <value>Ouvre aussi les applications prévues uniquement pour les processeurs ARM des téléphones, souvent plus lentement que les autres. S'applique au prochain démarrage d'Android.</value>
+  </data>
+  <data name="TranslatorQuestion" xml:space="preserve">
+    <value>Télécharger le traducteur ?</value>
+  </data>
+  <data name="TranslatorPurpose" xml:space="preserve">
+    <value>La plupart des applications fonctionnent sans lui. Quelques-unes n'existent que pour les processeurs ARM des téléphones, et Android peut les traduire pendant leur utilisation.</value>
+  </data>
+  <data name="TranslatorOrigin" xml:space="preserve">
+    <value>Le traducteur appartient à Google et ne fait pas partie de Vertolis. Il est téléchargé depuis les serveurs de Google, selon les conditions du SDK Android : environ 470 Mo à recevoir, dont 35 Mo sont conservés.</value>
+  </data>
+  <data name="TranslatorTerms" xml:space="preserve">
+    <value>Conditions du SDK Android</value>
+  </data>
+  <data name="AcceptAndDownload" xml:space="preserve">
+    <value>Accepter et télécharger</value>
+  </data>
+  <data name="Problem_old_processor" xml:space="preserve">
+    <value>Elle est prévue uniquement pour des processeurs plus anciens, qu'Android ne prend plus en charge ici.</value>
   </data>
 </root>

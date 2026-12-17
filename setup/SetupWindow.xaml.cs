@@ -90,7 +90,7 @@ internal sealed partial class SetupWindow : Window
         ShowActivity("Installing");
         ShowButtons(null, null);
         await background.SendAsync("install");
-        await ReadResultAsync(background);
+        await background.ReceiveAsync();
 
         Activity.Visibility = Visibility.Collapsed;
         ShowNotice(InfoBarSeverity.Success, Texts.Get("Installed"), Texts.Get("InStartMenu"));
@@ -122,7 +122,7 @@ internal sealed partial class SetupWindow : Window
         ShowButtons(null, null);
         await using var background = await BackgroundProgram.ConnectAsync();
         await background.SendAsync(new JsonObject { ["type"] = "uninstall", ["package"] = package });
-        await ReadResultAsync(background);
+        await background.ReceiveAsync();
     }
 
     private async Task<PackageDetails> ReadDetailsAsync(BackgroundProgram background)
@@ -140,21 +140,6 @@ internal sealed partial class SetupWindow : Window
             {
                 return PackageDetails.From(package);
             }
-            else
-            {
-                ThrowIfError(reply);
-            }
-        }
-    }
-
-    private static async Task ReadResultAsync(BackgroundProgram background) =>
-        ThrowIfError(await background.ReceiveAsync());
-
-    private static void ThrowIfError(JsonObject reply)
-    {
-        if ((string?)reply["error"] is { } error)
-        {
-            throw new InvalidOperationException(error);
         }
     }
 

@@ -50,10 +50,7 @@ internal sealed class BackgroundProgram : IAsyncDisposable
     {
         await using var background = await ConnectAsync();
         await background.SendAsync(request);
-        var reply = await background.ReceiveAsync();
-        return (string?)reply["error"] is { } error
-            ? throw new InvalidOperationException(error)
-            : reply["result"]?.DeepClone();
+        return (await background.ReceiveAsync())["result"]?.DeepClone();
     }
 
     public async Task SendAsync(JsonNode message)
@@ -66,18 +63,20 @@ internal sealed class BackgroundProgram : IAsyncDisposable
         await pipe.WriteAsync(frame);
     }
 
-    public async Task<JsonObject> ReceiveAsync()
+    /// <summary>The next answer, unless it is an error, which is thrown.</summary>
+    public async Task<JsonObject> ReceiveAsync(CancellationToken cancellation = default)
     {
         var header = new byte[sizeof(uint)];
-        await pipe.ReadExactlyAsync(header);
+        await pipe.ReadExactlyAsync(header, cancellation);
         var length = BinaryPrimitives.ReadUInt32LittleEndian(header);
         if (length > MaxMessage)
         {
             throw new InvalidDataException("message is too long");
         }
         var body = new byte[length];
-        await pipe.ReadExactlyAsync(body);
-        return JsonNode.Parse(body)!.AsObject();
+        await pipe.ReadExactlyAsync(body, cancellation);
+        var answer = JsonNode.Parse(body)!.AsObject();
+        return (string?)answer["error"] is { } error ? throw new InvalidOperationException(error) : answer;
     }
 
     public ValueTask DisposeAsync() => pipe.DisposeAsync();
