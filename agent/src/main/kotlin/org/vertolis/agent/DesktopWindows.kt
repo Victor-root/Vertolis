@@ -7,12 +7,19 @@ import android.app.StatusBarManager
 import android.app.TaskInfo
 import android.app.TaskStackListener
 import android.content.Context
+import android.content.Intent
+import android.content.om.OverlayManager
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.graphics.Rect
 import android.hardware.display.DisplayManager
+import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Process
+import android.os.SystemClock
+import android.os.UserHandle
 import android.util.DisplayMetrics
 import android.view.SurfaceControl
 import android.view.WindowManagerGlobal
@@ -20,7 +27,9 @@ import android.window.DisplayAreaInfo
 import android.window.DisplayAreaOrganizer
 import android.window.WindowContainerToken
 import android.window.WindowContainerTransaction
-import java.util.concurrent.CountDownLatch
+import android.window.WindowContainerTransactionCallback
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import kotlin.math.min
 import org.json.JSONObject
@@ -28,8 +37,10 @@ import org.json.JSONObject
 /**
  * Ties each Android display to a window on the desktop.
  *
- * A display is as large as the monitor. Android draws in its top left corner, in an area that has
- * the size of the desktop window, so apps, keyboard and dialogs all follow the window.
+ * A display is as large as the monitor. While it shows a single app, Android draws in its top left
+ * corner, in an area that has the size of the desktop window, so apps, keyboard and dialogs all follow
+ * the window. While it shows the whole phone, the display itself takes the size of the window, as the
+ * home screen and the system bars only look at the display.
  */
 class DesktopWindows(private val context: Context) {
 
@@ -40,18 +51,26 @@ class DesktopWindows(private val context: Context) {
     private val areas = mutableMapOf<Int, WindowContainerToken>()
     private val sizes = mutableMapOf<Int, Size>()
     private val shownTasks = mutableMapOf<Int, Int>()
+    private val backgrounds = mutableMapOf<Int, SurfaceControl>()
     private var listener: ((JSONObject) -> Unit)? = null
+    private var backgroundColor = LIGHT_BACKGROUND
 
     private var organizer = Organizer()
+
+    /** The display that shows the whole phone, if any. */
+    private var phone: Int? = null
 
     /** The app that the user sees, if any. */
     @Volatile
     var packageInFront: String? = null
         private set
 
+    /** Called with the task that the user sees, the home screen included. */
+    var taskListener: ((Int?) -> Unit)? = null
+
     private inner class Organizer : DisplayAreaOrganizer(handler::post) {
         override fun onDisplayAreaAppeared(area: DisplayAreaInfo, leash: SurfaceControl) {
-            if (organizer === this) add(area)
+            if (organizer === this) add(area, leash)
         }
 
         /** The system UI wants the same areas for a zoom effect, and the last one to ask gets them. */
@@ -63,26 +82,30 @@ class DesktopWindows(private val context: Context) {
         }
     }
 
-    private val taskListener = object : TaskStackListener() {
+    private val stackListener = object : TaskStackListener() {
         override fun onTaskStackChanged() = scheduleReport()
         override fun onTaskMovedToFront(task: RunningTaskInfo) = scheduleReport()
         override fun onTaskRemoved(taskId: Int) = scheduleReport()
     }
 
     fun start() {
-        emptyStatusBar()
         handler.post {
+            useSystemBars(false)
             takeAreas()
-            ActivityTaskManager.getService().registerTaskStackListener(taskListener)
+            ActivityTaskManager.getService().registerTaskStackListener(stackListener)
         }
     }
 
-    /** The status bar cannot be removed. It is one pixel high, and nothing must show in that pixel. */
-    private fun emptyStatusBar() {
-        StatusBarManager::class.java.getMethod("disable", Int::class.java).invoke(
-            context.getSystemService(StatusBarManager::class.java),
-            DISABLE_EXPAND or DISABLE_NOTIFICATION_ICONS or DISABLE_SYSTEM_INFO or DISABLE_CLOCK,
-        )
+    /**
+     * A single app has no system bars. They cannot be removed: the overlay leaves one pixel of the status
+     * bar, and nothing must show in that pixel.
+     */
+    private fun useSystemBars(wanted: Boolean) {
+        OverlayManager::class.java
+            .getMethod("setEnabled", String::class.java, Boolean::class.java, UserHandle::class.java)
+            .invoke(context.getSystemService(OverlayManager::class.java), BARE_OVERLAY, !wanted, Process.myUserHandle())
+        StatusBarManager::class.java.getMethod("disable", Int::class.java)
+            .invoke(context.getSystemService(StatusBarManager::class.java), if (wanted) 0 else EVERYTHING)
     }
 
     /** Sends the current state of every display, then each change. */
@@ -94,48 +117,160 @@ class DesktopWindows(private val context: Context) {
         }
     }
 
-    /** Returns once the next app opens at this size. The density is the one of Android, 160 at 100 %. */
-    fun resize(display: Int, width: Int, height: Int, density: Int) {
+    /**
+     * Returns once the app has drawn itself at this size, so that the desktop never asks for more than it
+     * can do. The density is the one of Android, 160 at 100 %.
+     */
+    fun resize(display: Int, width: Int, height: Int, density: Int) = await { done ->
         val size = Size(width, height, density)
-        val done = CountDownLatch(1)
-        handler.post {
-            if (sizes.put(display, size)?.density != density) {
-                WindowManagerGlobal.getWindowManagerService()
-                    .setForcedDisplayDensityForUser(display, density, MAIN_USER)
-            }
-            applySize(display)
-            done.countDown()
+        val known = sizes.put(display, size)
+        if (phone == display) {
+            done()
+            return@await
         }
-        check(done.await(RESIZE_TIMEOUT_S, TimeUnit.SECONDS)) { "Android is too busy to resize" }
+        if (known?.density != density) useDensity(display, density)
+        applySize(display, done)
+    }
+
+    /** Shows the whole phone in the top left corner of a display. */
+    fun showPhone(display: Int, width: Int, height: Int, density: Int) = await { done ->
+        val screen = requireNotNull(displays.getDisplay(display)) { "display $display is gone" }.mode
+        if (phone != display) {
+            phone = display
+            useSystemBars(true)
+            areas[display]?.let { area ->
+                organizer.applyTransaction(
+                    WindowContainerTransaction().setBounds(area, Rect()).setSmallestScreenWidthDp(area, 0),
+                )
+            }
+        }
+        useDensity(display, density)
+        WindowManagerGlobal.getWindowManagerService().setForcedDisplaySize(display, width, height)
+        // Android would put the picture in the middle.
+        placeDisplay(display, false, (width - screen.physicalWidth) / 2, (height - screen.physicalHeight) / 2)
+        done()
+    }
+
+    /** Back to a single app on each display. The home screen comes first, so that no app opens a window. */
+    fun hidePhone() {
+        goHome()
+        val limit = SystemClock.uptimeMillis() + HOME_TIMEOUT_MS
+        while (visibleApps().isNotEmpty() && SystemClock.uptimeMillis() < limit) Thread.sleep(HOME_POLL_MS)
+        await { done ->
+            phone?.let { display ->
+                phone = null
+                useSystemBars(false)
+                placeDisplay(display, true, 0, 0)
+                WindowManagerGlobal.getWindowManagerService().clearForcedDisplaySize(display)
+                sizes[display]?.let { useDensity(display, it.density) }
+                applySize(display)
+                shownTasks.clear()
+                scheduleReport()
+            }
+            done()
+        }
+    }
+
+    fun goHome() = context.startActivity(
+        Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+    )
+
+    private fun placeDisplay(display: Int, scaled: Boolean, x: Int, y: Int) {
+        val place = Bundle().apply {
+            putInt("display", display)
+            putBoolean("scaled", scaled)
+            putInt("x", x)
+            putInt("y", y)
+        }
+        context.contentResolver.call(SYSTEM_PROVIDER, "place_display", null, place)
+    }
+
+    /** What shows for a moment beside an app that has not followed its window yet. */
+    fun useBackground(dark: Boolean) {
+        handler.post {
+            backgroundColor = if (dark) DARK_BACKGROUND else LIGHT_BACKGROUND
+            val transaction = SurfaceControl.Transaction()
+            backgrounds.values.forEach { paint(transaction, it) }
+            transaction.apply()
+        }
     }
 
     fun close(task: Int) {
         ActivityTaskManager.getService().removeTask(task)
     }
 
+    /** Runs the action on the thread that owns everything here, and waits until it says that it is done. */
+    private fun await(action: (done: () -> Unit) -> Unit) {
+        val result = CompletableFuture<Unit>()
+        handler.post {
+            try {
+                action { result.complete(Unit) }
+            } catch (e: Exception) {
+                result.completeExceptionally(e)
+            }
+        }
+        try {
+            result.get(TIMEOUT_S, TimeUnit.SECONDS)
+        } catch (e: ExecutionException) {
+            throw e.cause ?: e
+        }
+    }
+
+    private fun useDensity(display: Int, density: Int) =
+        WindowManagerGlobal.getWindowManagerService().setForcedDisplayDensityForUser(display, density, MAIN_USER)
+
     /** A new organizer each time, so that what the previous one still has to say is ignored. */
     private fun takeAreas() {
         organizer = Organizer()
-        organizer.registerOrganizer(WHOLE_DISPLAY_AREA).forEach { add(it.displayAreaInfo) }
+        organizer.registerOrganizer(WHOLE_DISPLAY_AREA).forEach { add(it.displayAreaInfo, it.leash) }
     }
 
-    private fun add(area: DisplayAreaInfo) {
+    private fun add(area: DisplayAreaInfo, leash: SurfaceControl) {
         areas[area.displayId] = area.token
-        applySize(area.displayId)
+        addBackground(area.displayId, leash)
+        if (phone != area.displayId) applySize(area.displayId)
     }
 
-    private fun applySize(display: Int) {
-        val area = areas[display] ?: return
-        val size = sizes[display] ?: return
+    private fun addBackground(display: Int, leash: SurfaceControl) {
+        val builder = SurfaceControl.Builder().setName("VertolisBackground").setParent(leash)
+        val layer = (SET_COLOR_LAYER.invoke(builder) as SurfaceControl.Builder).build()
+        val transaction = SurfaceControl.Transaction()
+        backgrounds.put(display, layer)?.let { transaction.reparent(it, null) }
+        paint(transaction, layer)
+        transaction.setLayer(layer, BEHIND_EVERYTHING).setVisibility(layer, true).apply()
+    }
+
+    private fun paint(transaction: SurfaceControl.Transaction, layer: SurfaceControl) {
+        val color = Color.valueOf(backgroundColor)
+        SET_COLOR.invoke(transaction, layer, floatArrayOf(color.red(), color.green(), color.blue()))
+    }
+
+    /** Android keeps the previous picture until every window of the area has drawn itself at the new size. */
+    private fun applySize(display: Int, done: () -> Unit = {}) {
+        val area = areas[display]
+        val size = sizes[display]
+        if (area == null || size == null) return done()
         // Android would keep the smallest width of the monitor, and phones would get tablet layouts.
         val smallestWidth = min(size.width, size.height) * DisplayMetrics.DENSITY_DEFAULT / size.density
         Journal.detail(Journal.Tag.WINDOW) {
             "display $display becomes ${size.width}x${size.height}, density ${size.density}, smallest width $smallestWidth"
         }
-        organizer.applyTransaction(
-            WindowContainerTransaction()
-                .setBounds(area, Rect(0, 0, size.width, size.height))
-                .setSmallestScreenWidthDp(area, smallestWidth),
+        val change = WindowContainerTransaction()
+            .setBounds(area, Rect(0, 0, size.width, size.height))
+            .setSmallestScreenWidthDp(area, smallestWidth)
+        // The home screen behind would take its time to draw what nobody sees.
+        if (visibleApps().isEmpty()) {
+            organizer.applyTransaction(change)
+            return done()
+        }
+        organizer.applySyncTransaction(
+            change,
+            object : WindowContainerTransactionCallback() {
+                override fun onTransactionReady(id: Int, transaction: SurfaceControl.Transaction) {
+                    transaction.apply()
+                    done()
+                }
+            },
         )
     }
 
@@ -148,10 +283,8 @@ class DesktopWindows(private val context: Context) {
 
     private fun report() {
         val listener = listener ?: return
-        @Suppress("DEPRECATION")
-        val visible = context.getSystemService(ActivityManager::class.java).getRunningTasks(MAX_TASKS)
-            .filter { VISIBLE.getBoolean(it) && ACTIVITY_TYPE.getInt(it) != ACTIVITY_TYPE_HOME }
-            .groupBy(DISPLAY::getInt)
+        taskListener?.invoke(visibleTasks().firstOrNull()?.taskId)
+        val visible = visibleApps().groupBy(DISPLAY::getInt)
         packageInFront = visible.values.firstOrNull()?.first()?.baseActivity?.packageName
         Journal.detail(Journal.Tag.WINDOW) {
             visible.values.flatten().joinToString(prefix = "visible: ") { "${it.taskId} ${it.topActivity?.flattenToShortString()}" }
@@ -172,6 +305,11 @@ class DesktopWindows(private val context: Context) {
             listener(window(display).put("app", app).put("task", task.taskId))
         }
     }
+
+    private fun visibleTasks() = @Suppress("DEPRECATION")
+    context.getSystemService(ActivityManager::class.java).getRunningTasks(MAX_TASKS).filter(VISIBLE::getBoolean)
+
+    private fun visibleApps() = visibleTasks().filter { ACTIVITY_TYPE.getInt(it) != ACTIVITY_TYPE_HOME }
 
     private fun window(display: Int) = JSONObject().put("type", "window").put("display", display)
 
@@ -196,7 +334,16 @@ class DesktopWindows(private val context: Context) {
         const val WHOLE_DISPLAY_AREA = 4
         const val ACTIVITY_TYPE_HOME = 2
         const val MAIN_USER = 0
-        const val RESIZE_TIMEOUT_S = 10L
+        const val TIMEOUT_S = 10L
+
+        /** The backgrounds of Windows. */
+        val LIGHT_BACKGROUND = Color.rgb(0xF3, 0xF3, 0xF3)
+        val DARK_BACKGROUND = Color.rgb(0x20, 0x20, 0x20)
+        const val BEHIND_EVERYTHING = -1
+        const val BARE_OVERLAY = "org.vertolis.overlay.bare"
+        const val SYSTEM_PROVIDER = "org.vertolis.server"
+        const val HOME_TIMEOUT_MS = 2000L
+        const val HOME_POLL_MS = 30L
         const val MAX_TASKS = 100
 
         val PORTRAIT = setOf(
@@ -206,15 +353,18 @@ class DesktopWindows(private val context: Context) {
             ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT,
         )
 
-        // `StatusBarManager.disable` and its flags are not in the public SDK.
-        const val DISABLE_EXPAND = 0x00010000
-        const val DISABLE_NOTIFICATION_ICONS = 0x00020000
-        const val DISABLE_SYSTEM_INFO = 0x00100000
-        const val DISABLE_CLOCK = 0x00800000
+        /** The flags of `StatusBarManager.disable` for the shade, icons, clock, and navigation buttons. */
+        const val EVERYTHING =
+            0x00010000 or 0x00020000 or 0x00100000 or 0x00800000 or 0x00200000 or 0x00400000 or 0x01000000
 
         // These fields are not in the public SDK.
         val DISPLAY = TaskInfo::class.java.getField("displayId")
         val VISIBLE = TaskInfo::class.java.getField("isVisibleRequested")
         val ACTIVITY_TYPE = TaskInfo::class.java.getField("topActivityType")
+
+        // Neither are these methods.
+        val SET_COLOR_LAYER = SurfaceControl.Builder::class.java.getMethod("setColorLayer")
+        val SET_COLOR = SurfaceControl.Transaction::class.java
+            .getMethod("setColor", SurfaceControl::class.java, FloatArray::class.java)
     }
 }

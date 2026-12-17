@@ -14,4 +14,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "agent"
-include(":hidden-api")
+include(":hidden-api", ":server")

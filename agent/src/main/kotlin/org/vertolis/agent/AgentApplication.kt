@@ -9,13 +9,15 @@ class AgentApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         val windows = DesktopWindows(this)
+        val counter = FrameCounter(this)
+        windows.taskListener = counter::follow
         windows.start()
         Probe(windows).start()
         thread(name = "host-connection") {
             val users = getSystemService(UserManager::class.java)
             while (!users.isUserUnlocked) Thread.sleep(UNLOCK_POLL_MS)
             val store = AppStore(this)
-            HostConnection(RequestHandler(this, windows, store), windows, store).run()
+            HostConnection(RequestHandler(this, windows, store, counter), windows, store).run()
         }
     }
 

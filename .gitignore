@@ -5,7 +5,7 @@
 /agent/.gradle/
 /agent/.kotlin/
 /agent/build/
-/agent/hidden-api/build/
+/agent/*/build/
 /agent/local.properties
 /desktop/target/
 /setup/bin/

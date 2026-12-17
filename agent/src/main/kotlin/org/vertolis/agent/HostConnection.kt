@@ -42,6 +42,7 @@ class HostConnection(
         val output = socket.output
         send(output, JSONObject().put("type", "hello").put("protocol", PROTOCOL))
         Journal.listen { line -> sendEvent(output, line) }
+        LinkActivity.listener = { link -> sendEvent(output, JSONObject().put("type", "link").put("link", link)) }
         windows.listen { event -> sendEvent(output, event) }
         sendApps(output)
         val changes = store.listen { background.execute { sendApps(output) } }

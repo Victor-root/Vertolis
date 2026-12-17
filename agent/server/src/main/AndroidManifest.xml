@@ -1,0 +1,18 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    android:sharedUserId="android.uid.system">
+
+    <application
+        android:allowBackup="false"
+        android:defaultToDeviceProtectedStorage="true"
+        android:directBootAware="true"
+        android:label="Vertolis">
+
+        <!-- Apps signed with the key of the system are the only ones with this permission. -->
+        <provider
+            android:name=".SystemProvider"
+            android:authorities="org.vertolis.server"
+            android:exported="true"
+            android:permission="android.permission.INTERNAL_SYSTEM_WINDOW"
+            android:process="system" />
+    </application>
+</manifest>

@@ -12,10 +12,12 @@ class RequestHandler(
     private val context: Context,
     private val windows: DesktopWindows,
     private val store: AppStore,
+    private val counter: FrameCounter,
 ) {
 
     private val pointer = Pointer(context)
     private val preferences = Preferences(context)
+    private val manager = AppManager(context)
 
     fun takesTime(request: JSONObject) = request.getString("type") in SLOW_REQUESTS
 
@@ -38,12 +40,30 @@ class RequestHandler(
                     request.getInt("density"),
                 )
             }
+            "show_phone" -> done {
+                windows.showPhone(
+                    request.getInt("display"),
+                    request.getInt("width"),
+                    request.getInt("height"),
+                    request.getInt("density"),
+                )
+            }
+            "hide_phone" -> done { windows.hidePhone() }
+            "go_home" -> done { windows.goHome() }
             "ping" -> JSONObject()
-            "journal" -> done { Journal.isDetailed = request.getBoolean("detailed") }
-            "mouse" -> done {
+            "settings" -> done {
+                Journal.isDetailed = request.getBoolean("detailed_journal")
                 pointer.rightClickGoesBack = request.getBoolean("right_click_goes_back")
                 pointer.dragScrolls = request.getBoolean("drag_scrolls")
+                counter.show(request.getBoolean("frame_counter"))
             }
+            "details" -> manager.describe(request.getString("package"))
+            "allow" -> done {
+                manager.allow(request.getString("package"), request.getString("permission"), request.getBoolean("granted"))
+            }
+            "force_stop" -> done { manager.stop(request.getString("package")) }
+            "clear_cache" -> done { manager.clearCache(request.getString("package")) }
+            "clear_data" -> done { manager.clearData(request.getString("package")) }
             "close" -> done { windows.close(request.getInt("task")) }
             "pointer" -> done {
                 val (display, x, y) = position(request)
@@ -107,6 +127,7 @@ class RequestHandler(
     private fun configure(request: JSONObject) {
         preferences.useOwnInputMethod()
         preferences.useTheme(request.getBoolean("dark"))
+        windows.useBackground(request.getBoolean("dark"))
         preferences.useLanguages(request.getJSONArray("languages").let { List(it.length(), it::getString) })
         preferences.useTimeZone(request.getString("time_zone"), request.getString("region"))
     }
@@ -122,6 +143,9 @@ class RequestHandler(
     }
 
     private companion object {
-        val SLOW_REQUESTS = setOf("receive", "install", "discard", "uninstall")
+        val SLOW_REQUESTS = setOf(
+            "receive", "install", "discard", "uninstall", "resize", "details", "allow", "clear_cache", "clear_data",
+            "hide_phone",
+        )
     }
 }
