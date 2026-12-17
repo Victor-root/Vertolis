@@ -435,4 +435,10 @@
   <data name="AdbHint" xml:space="preserve">
     <value>Android appears in adb and Android Studio as 127.0.0.1:58526. Only the tools of this Windows account are accepted, and they have full control of the apps and their data.</value>
   </data>
+  <data name="Root" xml:space="preserve">
+    <value>Root access with KernelSU</value>
+  </data>
+  <data name="RootHint" xml:space="preserve">
+    <value>An app with root access controls the whole of Android, including the data of the other apps. The KernelSU app, installed with this option, decides which ones have it. Applies from the next start of Android.</value>
+  </data>
 </root>

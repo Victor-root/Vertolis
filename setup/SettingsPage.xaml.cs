@@ -49,6 +49,7 @@ internal sealed partial class SettingsPage : Page
             "memory_mib",
             new ChoiceList(MemoryMib.Select(mib => new Choice(mib, Gigabytes(mib))), Saver("memory_mib")),
             Gigabytes);
+        AddSwitch("\uE72E", "Root", "root");
 
         AddSection("SettingsNetwork");
         AddChoice("\uE774", "SharedNetwork", "shared_network",

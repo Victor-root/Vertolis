@@ -35,6 +35,8 @@ pub struct Settings {
     pub memory_mib: u32,
     /// Whether the devices of the local network can reach the apps.
     pub shared_network: bool,
+    /// Lets KernelSU give root access to the apps that the user chooses.
+    pub root: bool,
     /// Opens Android to the tools of developers.
     pub adb: bool,
     /// Keeps Android on without any open app, to receive notifications.
@@ -60,6 +62,7 @@ impl Default for Settings {
             frame_counter: false,
             memory_mib: 2048,
             shared_network: false,
+            root: false,
             adb: false,
             keep_running: false,
             idle_minutes: 10,

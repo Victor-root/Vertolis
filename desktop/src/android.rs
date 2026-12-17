@@ -28,6 +28,8 @@ const START_TIMEOUT: Duration = Duration::from_secs(300);
 const RECONNECTION_TIMEOUT: Duration = Duration::from_secs(20);
 const STOP_TIMEOUT: Duration = Duration::from_secs(30);
 
+const ROOT_PACKAGE: &str = "me.weishu.kernelsu";
+
 struct Running {
     engine: Engine,
     host_id: String,
@@ -198,12 +200,26 @@ impl Android {
         };
         log::info!("Android is ready after {:.1} s", started.elapsed().as_secs_f64());
         self.session.follow(agent.clone(), contents, &settings).await?;
+        if let Err(e) = self.manage_root(&agent, settings.root).await {
+            log::error!("the app of KernelSU could not be changed: {e:#}");
+        }
         Ok(Running {
             engine,
             host_id,
             agent,
             last_used: Instant::now(),
         })
+    }
+
+    /// The app of KernelSU comes and goes with the root access, which only it can give.
+    async fn manage_root(&self, agent: &Agent, wanted: bool) -> Result<()> {
+        let is_installed = agent.describe(ROOT_PACKAGE).await.is_ok();
+        if wanted && !is_installed {
+            agent.install_file(&self.installed.root_app).await?;
+        } else if !wanted && is_installed {
+            agent.uninstall(ROOT_PACKAGE).await?;
+        }
+        Ok(())
     }
 
     /// Powers Android off. If it does not cooperate, the engine is ended and the reason returned.

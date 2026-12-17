@@ -10,6 +10,9 @@ pub struct Installed {
     pub data_table: PathBuf,
     pub kernel: PathBuf,
     pub ramdisk: PathBuf,
+    /// The same one with KernelSU, and the app that manages it.
+    pub root_ramdisk: PathBuf,
+    pub root_app: PathBuf,
 }
 
 impl Installed {
@@ -23,6 +26,8 @@ impl Installed {
             data_table: android.join("data.gpt"),
             kernel: android.join("kernel"),
             ramdisk: android.join("initrd.img"),
+            root_ramdisk: android.join("initrd-root.img"),
+            root_app: android.join("kernelsu.apk"),
         })
     }
 }

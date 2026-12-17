@@ -88,7 +88,11 @@ impl Engine {
                 &format!("multi-touch[path=nil,width={width},height={height}]"),
             ])
             .arg("--initrd")
-            .arg(&installed.ramdisk)
+            .arg(if settings.root {
+                &installed.root_ramdisk
+            } else {
+                &installed.ramdisk
+            })
             .args(["-p", KERNEL_PARAMETERS]);
         for port in SERIAL_PORTS {
             let output = match port {

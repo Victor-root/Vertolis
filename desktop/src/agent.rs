@@ -1,6 +1,7 @@
 use std::cell::Cell;
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
 use std::time::Instant;
@@ -351,6 +352,15 @@ impl Agent {
     /// Makes this public key the only one that adb accepts.
     pub async fn allow_adb(&self, key: &str) -> Result<()> {
         self.order(json!({"type": "allow_adb", "key": key})).await
+    }
+
+    /// Installs an app that comes with Vertolis, without any question.
+    pub async fn install_file(&self, path: &Path) -> Result<()> {
+        let details = self
+            .receive(File::open(path).await?, watch::Sender::new(0.0))
+            .await?;
+        let file = details["id"].as_str().context("Android lost the file")?;
+        self.install(file).await
     }
 
     pub async fn install(&self, file: &str) -> Result<()> {
