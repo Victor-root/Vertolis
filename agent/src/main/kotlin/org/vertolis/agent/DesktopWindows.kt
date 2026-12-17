@@ -48,6 +48,7 @@ class DesktopWindows(private val context: Context) {
     private class Size(val width: Int, val height: Int, val density: Int)
 
     private val displays = context.getSystemService(DisplayManager::class.java)
+    private val overlays = context.getSystemService(OverlayManager::class.java)
     private val handler = Handler(HandlerThread("desktop-windows").apply { start() }.looper)
     private val areas = mutableMapOf<Int, WindowContainerToken>()
     private val sizes = mutableMapOf<Int, Size>()
@@ -105,11 +106,15 @@ class DesktopWindows(private val context: Context) {
     /**
      * A single app has no system bars. They cannot be removed: the overlay leaves one pixel of the status
      * bar, and nothing must show in that pixel. The whole phone has its navigation buttons only if the
-     * desktop has none under it.
+     * desktop has none under it. Without them, Android takes the navigation by gestures, whose handle
+     * the overlay hides: tablets then have no bar of apps, which would be cut by the overlay.
      */
     private fun useSystemBars(wanted: Boolean, buttons: Boolean = false) {
         useOverlay(BARE_OVERLAY, !wanted)
         useOverlay(BUTTONLESS_OVERLAY, !buttons)
+        OverlayManager::class.java
+            .getMethod("setEnabledExclusiveInCategory", String::class.java, UserHandle::class.java)
+            .invoke(overlays, if (buttons) THREE_BUTTONS else GESTURES, Process.myUserHandle())
         hasButtons = buttons
         StatusBarManager::class.java.getMethod("disable", Int::class.java)
             .invoke(context.getSystemService(StatusBarManager::class.java), if (wanted) 0 else EVERYTHING)
@@ -118,7 +123,7 @@ class DesktopWindows(private val context: Context) {
     private fun useOverlay(name: String, wanted: Boolean) {
         OverlayManager::class.java
             .getMethod("setEnabled", String::class.java, Boolean::class.java, UserHandle::class.java)
-            .invoke(context.getSystemService(OverlayManager::class.java), name, wanted, Process.myUserHandle())
+            .invoke(overlays, name, wanted, Process.myUserHandle())
     }
 
     /** Sends the current state of every display, then each change. */
@@ -381,6 +386,8 @@ class DesktopWindows(private val context: Context) {
         const val BEHIND_EVERYTHING = -1
         const val BARE_OVERLAY = "org.vertolis.overlay.bare"
         const val BUTTONLESS_OVERLAY = "org.vertolis.overlay.buttonless"
+        const val THREE_BUTTONS = "com.android.internal.systemui.navbar.threebutton"
+        const val GESTURES = "com.android.internal.systemui.navbar.gestural"
         const val HOME_TIMEOUT_MS = 2000L
         const val HOME_POLL_MS = 30L
         /** Without a new image for this long, the picture is still. */
