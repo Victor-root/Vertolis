@@ -1,17 +1,20 @@
 using Microsoft.UI.Xaml;
+using Microsoft.Windows.AppLifecycle;
 
 namespace Vertolis.Setup;
 
 public partial class App : Application
 {
+    private const string MainWindowKey = "main";
     private const string UninstallOption = "--uninstall";
 
-    private Window? window;
+    private MainWindow? window;
 
     public App() => InitializeComponent();
 
-    protected override void OnLaunched(LaunchActivatedEventArgs args)
+    protected override async void OnLaunched(LaunchActivatedEventArgs args)
     {
+        Accent.Use(SavedSettings.FollowsWindowsColor());
         var arguments = Environment.GetCommandLineArgs()[1..];
         Operation? operation = arguments switch
         {
@@ -21,15 +24,27 @@ public partial class App : Application
         };
         if (operation is null)
         {
-            window = new MainWindow();
-            window.Activate();
+            await OpenMainWindowAsync();
         }
         else
         {
-            var setup = new SetupWindow(operation);
-            window = setup;
-            setup.Activate();
-            setup.Start();
+            SetupWindow.Open(operation);
         }
+    }
+
+    /// <summary>There is only one, which comes back to the front.</summary>
+    private async Task OpenMainWindowAsync()
+    {
+        var first = AppInstance.FindOrRegisterForKey(MainWindowKey);
+        if (!first.IsCurrent)
+        {
+            User32.LetOthersComeInFront();
+            await first.RedirectActivationToAsync(AppInstance.GetCurrent().GetActivatedEventArgs());
+            Exit();
+            return;
+        }
+        window = new MainWindow();
+        first.Activated += (_, _) => window.DispatcherQueue.TryEnqueue(() => WindowFrame.BringToFront(window));
+        window.Activate();
     }
 }

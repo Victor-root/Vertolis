@@ -1,4 +1,7 @@
 using System.Buffers.Binary;
+using System.Runtime.InteropServices.WindowsRuntime;
+using Microsoft.UI.Xaml.Media.Imaging;
+using Windows.Storage.Streams;
 
 namespace Vertolis.Setup;
 
@@ -8,7 +11,30 @@ internal static class IconFile
     private const int HeaderSize = 6;
     private const int EntrySize = 16;
 
-    public static byte[] LargestPicture(ReadOnlySpan<byte> icon)
+    /// <summary>Nothing if the file is gone, or being written.</summary>
+    public static async Task<BitmapImage?> LoadAsync(string path)
+    {
+        try
+        {
+            return await DecodeAsync(LargestPicture(await File.ReadAllBytesAsync(path)));
+        }
+        catch (Exception e) when (e is IOException or ArgumentException)
+        {
+            return null;
+        }
+    }
+
+    public static async Task<BitmapImage> DecodeAsync(byte[] png)
+    {
+        using var stream = new InMemoryRandomAccessStream();
+        await stream.WriteAsync(png.AsBuffer());
+        stream.Seek(0);
+        var picture = new BitmapImage();
+        await picture.SetSourceAsync(stream);
+        return picture;
+    }
+
+    private static byte[] LargestPicture(ReadOnlySpan<byte> icon)
     {
         // The pictures are in ascending order.
         var count = BinaryPrimitives.ReadUInt16LittleEndian(icon[4..]);

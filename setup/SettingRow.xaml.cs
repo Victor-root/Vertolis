@@ -4,17 +4,35 @@ using Microsoft.UI.Xaml.Controls;
 
 namespace Vertolis.Setup;
 
-/// <summary>A setting on the settings page: what it is, what it changes, and the control for it.</summary>
+/// <summary>Something to choose: what it is, what it changes, and the control for it.</summary>
 internal sealed partial class SettingRow : UserControl
 {
-    public SettingRow(string glyph, string name, FrameworkElement control)
+    private const double HeightWithoutHint = 52;
+
+    public SettingRow(string glyph, string title, string? hint, FrameworkElement control)
     {
         InitializeComponent();
         Icon.Glyph = glyph;
-        Title.Text = Texts.Get(name);
-        Hint.Text = Texts.Get(name + "Hint");
+        Title.Text = title;
+        Hint.Text = hint ?? "";
+        if (hint is null)
+        {
+            Hint.Visibility = Visibility.Collapsed;
+            Root.MinHeight = HeightWithoutHint;
+        }
         Place.Content = control;
-        AutomationProperties.SetName(control, Title.Text);
+        AutomationProperties.SetName(control, title);
         AutomationProperties.SetHelpText(control, Hint.Text);
+    }
+
+    /// <summary>With the texts that have this name, and the same one followed by Hint.</summary>
+    public SettingRow(string glyph, string name, FrameworkElement control)
+        : this(glyph, Texts.Get(name), Texts.Get(name + "Hint"), control)
+    {
+    }
+
+    public bool HasLine
+    {
+        set => Root.BorderThickness = new Thickness(0, value ? 1 : 0, 0, 0);
     }
 }

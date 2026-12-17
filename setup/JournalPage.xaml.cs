@@ -153,7 +153,7 @@ internal sealed partial class JournalPage : Page
         await RestartAsync();
 
     private async void OnDetailedToggled(object sender, RoutedEventArgs e) =>
-        await BackgroundProgram.AskAsync(new JsonObject { ["type"] = "change_settings", ["detailed_journal"] = Detailed.IsOn });
+        await BackgroundProgram.ChangeSettingAsync("detailed_journal", Detailed.IsOn);
 
     private async void OnCopy(object sender, RoutedEventArgs e)
     {

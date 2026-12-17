@@ -1,11 +1,9 @@
-using System.Runtime.InteropServices.WindowsRuntime;
 using System.Text.Json.Nodes;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.Win32;
-using Windows.Storage.Streams;
 
 namespace Vertolis.Setup;
 
@@ -19,7 +17,19 @@ internal sealed partial class SetupWindow : Window
     /// <summary>Completed by the two buttons, with whether the user agrees.</summary>
     private TaskCompletionSource<bool>? choice;
 
-    public SetupWindow(Operation operation)
+    /// <summary>Nothing else refers to a window that is open.</summary>
+    private static readonly List<SetupWindow> Windows = [];
+
+    public static void Open(Operation operation)
+    {
+        var window = new SetupWindow(operation);
+        Windows.Add(window);
+        window.Closed += (_, _) => Windows.Remove(window);
+        window.Activate();
+        window.Start();
+    }
+
+    private SetupWindow(Operation operation)
     {
         this.operation = operation;
         InitializeComponent();
@@ -27,7 +37,7 @@ internal sealed partial class SetupWindow : Window
         Place();
     }
 
-    public async void Start()
+    private async void Start()
     {
         try
         {
@@ -96,9 +106,9 @@ internal sealed partial class SetupWindow : Window
         {
             AppName.Text = entry?.GetValue("DisplayName") as string ?? package;
             AppVersion.Text = Texts.Get("Version", entry?.GetValue("DisplayVersion") as string ?? "");
-            if (entry?.GetValue("DisplayIcon") is string icon && File.Exists(icon))
+            if (entry?.GetValue("DisplayIcon") is string icon)
             {
-                await ShowIconAsync(IconFile.LargestPicture(await File.ReadAllBytesAsync(icon)));
+                ShowIcon(await IconFile.LoadAsync(icon));
             }
         }
         ShowNotice(InfoBarSeverity.Warning, Texts.Get("UninstallQuestion"), Texts.Get("DataIsLost"));
@@ -159,7 +169,7 @@ internal sealed partial class SetupWindow : Window
             var installed => Texts.Get("VersionChange", installed, details.Version),
         };
 
-        await ShowIconAsync(details.Icon);
+        ShowIcon(await IconFile.DecodeAsync(details.Icon));
 
         if (details.Permissions.Count == 0 || details.Problem is not null)
         {
@@ -177,15 +187,10 @@ internal sealed partial class SetupWindow : Window
         Permissions.Visibility = Visibility.Visible;
     }
 
-    private async Task ShowIconAsync(byte[] png)
+    private void ShowIcon(BitmapImage? picture)
     {
-        using var stream = new InMemoryRandomAccessStream();
-        await stream.WriteAsync(png.AsBuffer());
-        stream.Seek(0);
-        var picture = new BitmapImage();
-        await picture.SetSourceAsync(stream);
         Icon.Source = picture;
-        IconPlaceholder.Visibility = Visibility.Collapsed;
+        IconPlaceholder.Visibility = picture is null ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void ShowActivity(string text)

@@ -168,4 +168,247 @@
   <data name="SettingsFailed" xml:space="preserve">
     <value>The settings cannot be read or changed</value>
   </data>
+  <data name="SettingsLook" xml:space="preserve">
+    <value>Appearance</value>
+  </data>
+  <data name="FollowWindowsColor" xml:space="preserve">
+    <value>Follow the Windows color</value>
+  </data>
+  <data name="FollowWindowsColorHint" xml:space="preserve">
+    <value>Otherwise, Vertolis keeps its green.</value>
+  </data>
+  <data name="SettingsApps" xml:space="preserve">
+    <value>Apps</value>
+  </data>
+  <data name="OpenIn" xml:space="preserve">
+    <value>The Open button opens the app</value>
+  </data>
+  <data name="OpenInHint" xml:space="preserve">
+    <value>The arrow beside the button always offers both choices.</value>
+  </data>
+  <data name="OpenIn_phone" xml:space="preserve">
+    <value>In the smartphone</value>
+  </data>
+  <data name="OpenIn_window" xml:space="preserve">
+    <value>In a new window</value>
+  </data>
+  <data name="WindowSize" xml:space="preserve">
+    <value>Size of new windows</value>
+  </data>
+  <data name="WindowSizeHint" xml:space="preserve">
+    <value>Each app can have its own, on its page.</value>
+  </data>
+  <data name="FrameCounter" xml:space="preserve">
+    <value>Frames per second counter</value>
+  </data>
+  <data name="FrameCounterHint" xml:space="preserve">
+    <value>Shown live over Android.</value>
+  </data>
+  <data name="Format_compact_phone" xml:space="preserve">
+    <value>Compact phone</value>
+  </data>
+  <data name="Format_large_phone" xml:space="preserve">
+    <value>Large phone</value>
+  </data>
+  <data name="Format_foldable" xml:space="preserve">
+    <value>Foldable phone</value>
+  </data>
+  <data name="Format_small_tablet" xml:space="preserve">
+    <value>Small tablet</value>
+  </data>
+  <data name="Format_tablet" xml:space="preserve">
+    <value>Tablet</value>
+  </data>
+  <data name="Format_tv" xml:space="preserve">
+    <value>TV</value>
+  </data>
+  <data name="Inches_compact_phone" xml:space="preserve">
+    <value>6.1 in</value>
+  </data>
+  <data name="Inches_large_phone" xml:space="preserve">
+    <value>6.7 in</value>
+  </data>
+  <data name="Inches_foldable" xml:space="preserve">
+    <value>7.6 in</value>
+  </data>
+  <data name="Inches_small_tablet" xml:space="preserve">
+    <value>8.7 in</value>
+  </data>
+  <data name="Inches_tablet" xml:space="preserve">
+    <value>11 in</value>
+  </data>
+  <data name="Inches_tv" xml:space="preserve">
+    <value>16:9</value>
+  </data>
+  <data name="Screen_compact_phone" xml:space="preserve">
+    <value>6.1 in, 1080 × 2340</value>
+  </data>
+  <data name="Screen_large_phone" xml:space="preserve">
+    <value>6.7 in, 1440 × 3120</value>
+  </data>
+  <data name="Screen_foldable" xml:space="preserve">
+    <value>7.6 in, 1856 × 2160</value>
+  </data>
+  <data name="Screen_small_tablet" xml:space="preserve">
+    <value>8.7 in, 1340 × 800</value>
+  </data>
+  <data name="Screen_tablet" xml:space="preserve">
+    <value>11 in, 2560 × 1600</value>
+  </data>
+  <data name="Screen_tv" xml:space="preserve">
+    <value>16:9, 1920 × 1080</value>
+  </data>
+  <data name="FormatWithSize" xml:space="preserve">
+    <value>{0} ({1})</value>
+  </data>
+  <data name="LastSize" xml:space="preserve">
+    <value>Last size used</value>
+  </data>
+  <data name="UsualSize" xml:space="preserve">
+    <value>Usual size</value>
+  </data>
+  <data name="LikePhone" xml:space="preserve">
+    <value>Same as the smartphone</value>
+  </data>
+  <data name="AndroidDescription" xml:space="preserve">
+    <value>The whole smartphone, with its home screen and all its apps.</value>
+  </data>
+  <data name="OpenAndroid" xml:space="preserve">
+    <value>Open Android</value>
+  </data>
+  <data name="ShowAndroid" xml:space="preserve">
+    <value>Show Android</value>
+  </data>
+  <data name="StopAndroid" xml:space="preserve">
+    <value>Stop Android</value>
+  </data>
+  <data name="AndroidStarts" xml:space="preserve">
+    <value>Android is starting…</value>
+  </data>
+  <data name="AndroidIsOpen" xml:space="preserve">
+    <value>Android is open in its window.</value>
+  </data>
+  <data name="AndroidIsReady" xml:space="preserve">
+    <value>Android is ready and opens at once.</value>
+  </data>
+  <data name="AndroidIsOff" xml:space="preserve">
+    <value>Android is off. It starts in a few seconds.</value>
+  </data>
+  <data name="ScreenFormat" xml:space="preserve">
+    <value>Screen format</value>
+  </data>
+  <data name="Chosen" xml:space="preserve">
+    <value>Chosen</value>
+  </data>
+  <data name="AppIsOpen" xml:space="preserve">
+    <value>{0} (open)</value>
+  </data>
+  <data name="InstallApp" xml:space="preserve">
+    <value>Install an app</value>
+  </data>
+  <data name="DropHere" xml:space="preserve">
+    <value>Drop a file here</value>
+  </data>
+  <data name="AcceptedFiles" xml:space="preserve">
+    <value>Accepted files: .apk, .apks, .apkm and .xapk</value>
+  </data>
+  <data name="ChooseFile" xml:space="preserve">
+    <value>Choose a file</value>
+  </data>
+  <data name="ChooseWhere" xml:space="preserve">
+    <value>Choose where to open the app</value>
+  </data>
+  <data name="InPhone" xml:space="preserve">
+    <value>In the smartphone</value>
+  </data>
+  <data name="InWindow" xml:space="preserve">
+    <value>In a new window</value>
+  </data>
+  <data name="Usual" xml:space="preserve">
+    <value>Default</value>
+  </data>
+  <data name="SpaceUsed" xml:space="preserve">
+    <value>Space used</value>
+  </data>
+  <data name="NoDetails" xml:space="preserve">
+    <value>The details appear once Android has started.</value>
+  </data>
+  <data name="AppDates" xml:space="preserve">
+    <value>Installed on {0}, updated on {1}</value>
+  </data>
+  <data name="AppPart" xml:space="preserve">
+    <value>App {0}</value>
+  </data>
+  <data name="DataPart" xml:space="preserve">
+    <value>Data {0}</value>
+  </data>
+  <data name="CachePart" xml:space="preserve">
+    <value>Cache {0}</value>
+  </data>
+  <data name="Megabytes" xml:space="preserve">
+    <value>{0} MB</value>
+  </data>
+  <data name="Display" xml:space="preserve">
+    <value>Display</value>
+  </data>
+  <data name="AppWindowSize" xml:space="preserve">
+    <value>Window size</value>
+  </data>
+  <data name="AppWindowSizeHint" xml:space="preserve">
+    <value>When the app opens in its own window.</value>
+  </data>
+  <data name="Shortcut" xml:space="preserve">
+    <value>Start menu shortcut</value>
+  </data>
+  <data name="ShortcutHint" xml:space="preserve">
+    <value>It always opens the app in its own window.</value>
+  </data>
+  <data name="AppPermissions" xml:space="preserve">
+    <value>Permissions</value>
+  </data>
+  <data name="Permission_MANAGE_EXTERNAL_STORAGE" xml:space="preserve">
+    <value>All files</value>
+  </data>
+  <data name="Permission_REQUEST_INSTALL_PACKAGES" xml:space="preserve">
+    <value>Install apps</value>
+  </data>
+  <data name="Permission_SYSTEM_ALERT_WINDOW" xml:space="preserve">
+    <value>Show over other apps</value>
+  </data>
+  <data name="Manage" xml:space="preserve">
+    <value>Management</value>
+  </data>
+  <data name="ForceStop" xml:space="preserve">
+    <value>Force stop</value>
+  </data>
+  <data name="ClearCache" xml:space="preserve">
+    <value>Clear the cache</value>
+  </data>
+  <data name="ClearData" xml:space="preserve">
+    <value>Delete the data</value>
+  </data>
+  <data name="IsStopped" xml:space="preserve">
+    <value>The app is stopped.</value>
+  </data>
+  <data name="CacheIsEmpty" xml:space="preserve">
+    <value>The cache is empty.</value>
+  </data>
+  <data name="DataIsGone" xml:space="preserve">
+    <value>The data is deleted.</value>
+  </data>
+  <data name="ClearDataQuestion" xml:space="preserve">
+    <value>Delete the data of {0}?</value>
+  </data>
+  <data name="ClearDataWarning" xml:space="preserve">
+    <value>The app will be as if it had just been installed: accounts, files and settings are lost.</value>
+  </data>
+  <data name="UninstallAppQuestion" xml:space="preserve">
+    <value>Uninstall {0}?</value>
+  </data>
+  <data name="AppCount" xml:space="preserve">
+    <value>Apps ({0})</value>
+  </data>
+  <data name="Kilobytes" xml:space="preserve">
+    <value>{0} KB</value>
+  </data>
 </root>

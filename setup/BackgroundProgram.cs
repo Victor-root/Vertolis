@@ -39,8 +39,11 @@ internal sealed class BackgroundProgram : IAsyncDisposable
         throw new TimeoutException("the background program does not answer");
     }
 
-    /// <summary>Opens an installed app, without waiting for it.</summary>
+    /// <summary>Opens an installed app in its own window, without waiting for it.</summary>
     public static void Launch(string package) => StartProgram("launch", package);
+
+    public static Task ChangeSettingAsync(string name, JsonNode? value) =>
+        AskAsync(new JsonObject { ["type"] = "change_settings", [name] = value });
 
     /// <summary>A request that has a single answer.</summary>
     public static async Task<JsonNode?> AskAsync(JsonObject request)
@@ -55,6 +58,7 @@ internal sealed class BackgroundProgram : IAsyncDisposable
 
     public async Task SendAsync(JsonNode message)
     {
+        User32.LetOthersComeInFront();
         var body = JsonSerializer.SerializeToUtf8Bytes(message, Json.Default.JsonNode);
         var frame = new byte[sizeof(uint) + body.Length];
         BinaryPrimitives.WriteUInt32LittleEndian(frame, (uint)body.Length);

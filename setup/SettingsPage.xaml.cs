@@ -13,24 +13,42 @@ internal sealed partial class SettingsPage : Page
 
     /// <summary>Show the settings that were read, without saving them again.</summary>
     private readonly List<Action<JsonNode>> updates = [];
-    private bool isShowing;
+    private RowGroup group = new();
 
-    public SettingsPage()
+    /// <param name="useWindowsColor">Changes the colors of the window at once.</param>
+    public SettingsPage(Action<bool> useWindowsColor)
     {
         InitializeComponent();
         Title.Text = Texts.Get("Settings");
         Failure.Title = Texts.Get("SettingsFailed");
 
+        AddSection("SettingsLook");
+        AddSwitch("", "FollowWindowsColor", "follow_windows_color", useWindowsColor);
+
+        AddSection("SettingsApps");
+        AddChoice("", "OpenIn", "open_in",
+        [
+            new Choice("phone", Texts.Get("OpenIn_phone")),
+            new Choice("window", Texts.Get("OpenIn_window")),
+        ]);
+        AddChoice("", "WindowSize", "window_size", Format.WindowSizes());
+        AddSwitch("", "FrameCounter", "frame_counter");
+
         AddSection("SettingsMouse");
-        AddSwitch("", "RightClickGoesBack", "right_click_goes_back");
+        AddSwitch("", "RightClickGoesBack", "right_click_goes_back");
         AddSwitch("", "DragScrolls", "drag_scrolls");
+
         AddSection("SettingsAndroid");
-        var keepRunning = AddSwitch("", "KeepRunning", "keep_running");
-        var idleTime = AddChoice(
-            "", "IdleTime", "idle_minutes", IdleMinutes, minutes => Texts.Get("Minutes", minutes));
-        keepRunning.Toggled += (_, _) => idleTime.IsEnabled = !keepRunning.IsOn;
+        var idleTime = new ChoiceList(
+            IdleMinutes.Select(minutes => new Choice(minutes, Minutes(minutes))), Saver("idle_minutes"));
+        AddSwitch("", "KeepRunning", "keep_running", keep => idleTime.Control.IsEnabled = !keep);
+        AddChoice("", "IdleTime", "idle_minutes", idleTime, Minutes);
         AddChoice(
-            "", "Memory", "memory_mib", MemoryMib, mib => Texts.Get("Gigabytes", mib / MibPerGigabyte));
+            "",
+            "Memory",
+            "memory_mib",
+            new ChoiceList(MemoryMib.Select(mib => new Choice(mib, Gigabytes(mib))), Saver("memory_mib")),
+            Gigabytes);
     }
 
     public async void Read()
@@ -38,7 +56,6 @@ internal sealed partial class SettingsPage : Page
         try
         {
             var settings = await BackgroundProgram.AskAsync(new JsonObject { ["type"] = "settings" });
-            isShowing = true;
             updates.ForEach(update => update(settings!));
             Failure.IsOpen = false;
         }
@@ -46,28 +63,25 @@ internal sealed partial class SettingsPage : Page
         {
             ShowFailure(e);
         }
-        finally
-        {
-            isShowing = false;
-        }
     }
 
-    private async void Save(string name, JsonNode value)
+    private static string Minutes(JsonNode? minutes) => Texts.Get("Minutes", (int)minutes!);
+
+    private static string Gigabytes(JsonNode? mib) => Texts.Get("Gigabytes", (int)mib! / MibPerGigabyte);
+
+    private Action<JsonNode?> Saver(string name) => async value =>
     {
-        if (isShowing)
-        {
-            return;
-        }
         try
         {
-            await BackgroundProgram.AskAsync(new JsonObject { ["type"] = "change_settings", [name] = value });
+            await BackgroundProgram.ChangeSettingAsync(name, value);
             Failure.IsOpen = false;
         }
         catch (Exception e)
         {
             ShowFailure(e);
+            Read();
         }
-    }
+    };
 
     private void ShowFailure(Exception e)
     {
@@ -75,47 +89,42 @@ internal sealed partial class SettingsPage : Page
         Failure.IsOpen = true;
     }
 
-    private void AddSection(string name) => Rows.Children.Add(new TextBlock
+    private void AddSection(string name)
     {
-        Text = Texts.Get(name),
-        Margin = new Thickness(0, Rows.Children.Count == 0 ? 0 : 20, 0, 4),
-        Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"],
-    });
-
-    private ToggleSwitch AddSwitch(string glyph, string text, string name)
-    {
-        var control = new ToggleSwitch
+        Rows.Children.Add(new TextBlock
         {
-            MinWidth = 0,
-            OnContent = "",
-            OffContent = "",
-            // The room that the control keeps for its text.
-            Margin = new Thickness(0, 0, -12, 0),
-        };
-        control.Toggled += (_, _) => Save(name, control.IsOn);
-        updates.Add(settings => control.IsOn = (bool)settings[name]!);
-        Rows.Children.Add(new SettingRow(glyph, text, control));
-        return control;
+            Text = Texts.Get(name),
+            Style = (Style)Application.Current.Resources["SectionTitleStyle"],
+        });
+        group = new RowGroup();
+        Rows.Children.Add(group);
     }
 
-    private ComboBox AddChoice(string glyph, string text, string name, int[] values, Func<int, string> describe)
+    /// <param name="apply">What also follows the setting in this window.</param>
+    private void AddSwitch(string glyph, string text, string name, Action<bool>? apply = null)
     {
-        // A value that was written by hand in the file stays available.
-        List<int> offered = [.. values];
-        var control = new ComboBox { MinWidth = 112 };
-        offered.ForEach(value => control.Items.Add(describe(value)));
-        control.SelectionChanged += (_, _) => Save(name, offered[control.SelectedIndex]);
+        var save = Saver(name);
+        var control = new Switch(isOn =>
+        {
+            apply?.Invoke(isOn);
+            save(isOn);
+        });
         updates.Add(settings =>
         {
-            var value = (int)settings[name]!;
-            if (!offered.Contains(value))
-            {
-                offered.Add(value);
-                control.Items.Add(describe(value));
-            }
-            control.SelectedIndex = offered.IndexOf(value);
+            var isOn = (bool)settings[name]!;
+            control.Show(isOn);
+            apply?.Invoke(isOn);
         });
-        Rows.Children.Add(new SettingRow(glyph, text, control));
-        return control;
+        group.Add(new SettingRow(glyph, text, control.Control));
+    }
+
+    private void AddChoice(string glyph, string text, string name, IEnumerable<Choice> choices) =>
+        AddChoice(glyph, text, name, new ChoiceList(choices, Saver(name)));
+
+    private void AddChoice(
+        string glyph, string text, string name, ChoiceList control, Func<JsonNode?, string>? describe = null)
+    {
+        updates.Add(settings => control.Show(settings[name], describe));
+        group.Add(new SettingRow(glyph, text, control.Control));
     }
 }

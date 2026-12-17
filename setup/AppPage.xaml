@@ -1,0 +1,159 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="Vertolis.Setup.AppPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer x:Name="Scroller" VerticalScrollBarVisibility="Auto">
+        <StackPanel MaxWidth="952" Padding="36,28,36,36">
+            <Grid x:Name="Heading" ColumnSpacing="22">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <Image x:Name="Icon" Width="88" Height="88" />
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                    <TextBlock
+                        x:Name="AppName"
+                        MaxLines="2"
+                        Style="{StaticResource PageTitleStyle}"
+                        TextTrimming="CharacterEllipsis"
+                        TextWrapping="Wrap" />
+                    <TextBlock x:Name="Version" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <TextBlock
+                        x:Name="PackageName"
+                        IsTextSelectionEnabled="True"
+                        Style="{StaticResource HintStyle}" />
+                </StackPanel>
+                <StackPanel
+                    x:Name="Actions"
+                    Grid.Column="2"
+                    VerticalAlignment="Center"
+                    Orientation="Horizontal"
+                    Spacing="8">
+                    <StackPanel Orientation="Horizontal" Spacing="1">
+                        <Button
+                            x:Name="Open"
+                            MinWidth="96"
+                            Height="36"
+                            Click="OnOpen"
+                            CornerRadius="4,0,0,4"
+                            Style="{StaticResource AccentButtonStyle}" />
+                        <Button
+                            x:Name="OpenElsewhere"
+                            Width="36"
+                            Height="36"
+                            Padding="0"
+                            CornerRadius="0,4,4,0"
+                            Style="{StaticResource AccentButtonStyle}">
+                            <FontIcon FontSize="12" Glyph="&#xE70D;" />
+                            <Button.Flyout>
+                                <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                    <MenuFlyoutItem x:Name="OpenInPhone" Click="OnOpenInPhone">
+                                        <MenuFlyoutItem.Icon>
+                                            <FontIcon Glyph="&#xE8EA;" />
+                                        </MenuFlyoutItem.Icon>
+                                    </MenuFlyoutItem>
+                                    <MenuFlyoutItem x:Name="OpenInWindow" Click="OnOpenInWindow">
+                                        <MenuFlyoutItem.Icon>
+                                            <FontIcon Glyph="&#xE737;" />
+                                        </MenuFlyoutItem.Icon>
+                                    </MenuFlyoutItem>
+                                </MenuFlyout>
+                            </Button.Flyout>
+                        </Button>
+                    </StackPanel>
+                    <Button x:Name="Uninstall" Height="36" Click="OnUninstall" />
+                </StackPanel>
+            </Grid>
+
+            <InfoBar x:Name="Notice" Margin="0,18,0,0" />
+            <ProgressBar
+                x:Name="Activity"
+                Margin="0,18,0,0"
+                IsIndeterminate="True"
+                Visibility="Collapsed" />
+
+            <TextBlock x:Name="SpaceTitle" Style="{StaticResource SectionTitleStyle}" />
+            <Grid Padding="18,16,18,16" Style="{StaticResource CardStyle}">
+                <TextBlock
+                    x:Name="NoDetails"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    TextWrapping="Wrap" />
+                <StackPanel x:Name="Space" Spacing="12">
+                    <Grid>
+                        <TextBlock x:Name="Total" Style="{ThemeResource SubtitleTextBlockStyle}" />
+                        <TextBlock
+                            x:Name="Dates"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Center"
+                            Style="{StaticResource HintStyle}" />
+                    </Grid>
+                    <Grid Height="10" ColumnSpacing="3">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition x:Name="AppPart" MinWidth="3" />
+                            <ColumnDefinition x:Name="DataPart" MinWidth="3" />
+                            <ColumnDefinition x:Name="CachePart" MinWidth="3" />
+                        </Grid.ColumnDefinitions>
+                        <Border Background="{ThemeResource AccentFillColorDefaultBrush}" CornerRadius="3" />
+                        <Border
+                            Grid.Column="1"
+                            Background="{ThemeResource AccentFillColorDefaultBrush}"
+                            CornerRadius="3"
+                            Opacity="0.55" />
+                        <Border
+                            Grid.Column="2"
+                            Background="{ThemeResource TextFillColorTertiaryBrush}"
+                            CornerRadius="3" />
+                    </Grid>
+                    <StackPanel Orientation="Horizontal" Spacing="26">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Border
+                                Width="10"
+                                Height="10"
+                                Background="{ThemeResource AccentFillColorDefaultBrush}"
+                                CornerRadius="3" />
+                            <TextBlock x:Name="AppSize" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Border
+                                Width="10"
+                                Height="10"
+                                Background="{ThemeResource AccentFillColorDefaultBrush}"
+                                CornerRadius="3"
+                                Opacity="0.55" />
+                            <TextBlock x:Name="DataSize" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Border
+                                Width="10"
+                                Height="10"
+                                Background="{ThemeResource TextFillColorTertiaryBrush}"
+                                CornerRadius="3" />
+                            <TextBlock x:Name="CacheSize" />
+                        </StackPanel>
+                    </StackPanel>
+                </StackPanel>
+            </Grid>
+
+            <TextBlock x:Name="DisplayTitle" Style="{StaticResource SectionTitleStyle}" />
+            <StackPanel x:Name="DisplayRows" />
+
+            <StackPanel x:Name="PermissionSection">
+                <TextBlock x:Name="PermissionsTitle" Style="{StaticResource SectionTitleStyle}" />
+                <StackPanel x:Name="PermissionRows" />
+            </StackPanel>
+
+            <TextBlock x:Name="ManageTitle" Style="{StaticResource SectionTitleStyle}" />
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button x:Name="ForceStop" Height="36" Click="OnForceStop" />
+                <Button x:Name="ClearCache" Height="36" Click="OnClearCache" />
+                <Button x:Name="ClearData" Height="36" Click="OnClearData" />
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</Page>
