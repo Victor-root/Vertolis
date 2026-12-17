@@ -3,7 +3,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Media.Imaging;
+using Windows.UI;
 using Microsoft.UI.Xaml.Media.Animation;
 
 namespace Vertolis.Setup;
@@ -42,15 +42,20 @@ internal sealed partial class AndroidPage : Page
     private bool hasCamera;
     /// <summary>The screen then shows Android, or what it does, instead of a picture.</summary>
     private bool isAndroidOn;
-    private readonly Brush wallpaper = new ImageBrush
-    {
-        ImageSource = new BitmapImage(new Uri("ms-appx:///Assets/Wallpaper.jpg")),
-        Stretch = Stretch.UniformToFill,
-    };
+
     /// <summary>The place of the screen that the background program knows, and the newest one.</summary>
     private JsonNode? reportedPlace;
     private JsonNode? place;
     private bool isReporting;
+    private bool isMeasuring;
+    private const double FullPercent = 100;
+    /// <summary>The least that the graphs of rates show, in bytes per second.</summary>
+    private const double DiskScale = 1 << 20;
+    private const double NetworkScale = 64 << 10;
+    private readonly ResourceTile processor = new(Texts.Get("Processor"), Color.FromArgb(0xFF, 0x1D, 0x8F, 0xD8), FullPercent, true);
+    private readonly ResourceTile memory = new(Texts.Get("MemoryUse"), Color.FromArgb(0xFF, 0x09, 0x5B, 0xDE), FullPercent, true);
+    private readonly ResourceTile disk = new(Texts.Get("Disk"), Color.FromArgb(0xFF, 0x4D, 0xA6, 0x0C), DiskScale, false);
+    private readonly ResourceTile network = new(Texts.Get("Network"), Color.FromArgb(0xFF, 0xBF, 0x17, 0x4F), NetworkScale, false);
     private TaskCompletionSource shown = new();
 
     public AndroidPage()
@@ -65,7 +70,13 @@ internal sealed partial class AndroidPage : Page
         {
             AddCard(choice, index);
         }
-        Display.Background = wallpaper;
+        ResourcesTitle.Text = Texts.Get("ResourcesTitle");
+        foreach (var (index, tile) in new[] { processor, memory, disk, network }.Index())
+        {
+            Grid.SetRow(tile.Control, index / 2);
+            Grid.SetColumn(tile.Control, index % 2);
+            ResourceTiles.Children.Add(tile.Control);
+        }
         OpenInWindowText.Text = Texts.Get("OpenInWindow");
         ToolTipService.SetToolTip(OpenInWindow, Texts.Get("OpenInWindow"));
         ShowHere.Content = Texts.Get("ShowHere");
@@ -146,18 +157,68 @@ internal sealed partial class AndroidPage : Page
         });
         ShowNotice(overview.IsStarting, overview.IsRunning && !isHere && !overview.IsStopping, isElsewhere);
         ShowScreen(overview.IsRunning || overview.IsStarting);
+        ShowResources(overview.IsRunning && !overview.IsStopping);
         await ShowIconsAsync([.. overview.Apps.Take(MostIcons)]);
+    }
+
+    /// <summary>What Android costs to the computer, measured each time that the page is refreshed.</summary>
+    private async void ShowResources(bool isRunning)
+    {
+        if (!isRunning)
+        {
+            ResourcesSection.Visibility = Visibility.Collapsed;
+            foreach (var tile in new[] { processor, memory, disk, network })
+            {
+                tile.Clear();
+            }
+            return;
+        }
+        // Android answers late while it is busy, and a measure should not wait for another.
+        if (isMeasuring || !isShown)
+        {
+            return;
+        }
+        isMeasuring = true;
+        try
+        {
+            if (await BackgroundProgram.AskAsync(new JsonObject { ["type"] = "resources" }) is JsonObject measure
+                && measure["rates"] is JsonObject rates)
+            {
+                Show(measure, rates);
+                ResourcesSection.Visibility = Visibility.Visible;
+            }
+        }
+        catch (Exception e) when (e is IOException or TimeoutException or InvalidOperationException)
+        {
+            // Android may be stopping, the next measure tells.
+        }
+        isMeasuring = false;
+    }
+
+    private void Show(JsonObject measure, JsonObject rates)
+    {
+        var share = (double)rates["processor"]!;
+        processor.Show(share, Units.Percent(share), Texts.Get("OfComputer"));
+        var used = (long)measure["memory"]!;
+        var total = (long)measure["computer_memory"]!;
+        var memoryShare = total > 0 ? FullPercent * used / total : 0;
+        memory.Show(memoryShare, Units.Size(used), Texts.Get("ShareOfComputer", Units.Percent(memoryShare)));
+        var (read, written) = ((double)rates["disk_read"]!, (double)rates["disk_written"]!);
+        disk.Show(read + written, Units.Rate(read + written), Texts.Get("Storage", Units.Size((long)measure["storage"]!)));
+        var (received, sent) = ((double)rates["network_received"]!, (double)rates["network_sent"]!);
+        network.Show(received + sent, Units.Rate(received + sent), Texts.Get("ReceivedSent", Units.Rate(received), Units.Rate(sent)));
     }
 
     /// <summary>A picture of the phone while Android is off, a dark screen behind Android otherwise.</summary>
     private void ShowScreen(bool isOn)
     {
-        if (isOn == isAndroidOn && Display.Background is not null)
+        if (isOn == isAndroidOn)
         {
             return;
         }
         isAndroidOn = isOn;
-        Display.Background = isOn ? ScreenOff : wallpaper;
+        Display.Background = isOn ? ScreenOff : null;
+        WallpaperFrame.Visibility = isOn ? Visibility.Collapsed : Visibility.Visible;
         Dock.Visibility = isOn ? Visibility.Collapsed : Visibility.Visible;
         Clock.Opacity = isOn ? 0 : 1;
     }
@@ -314,7 +375,7 @@ internal sealed partial class AndroidPage : Page
         var radius = look.Radius * side;
         Device.Padding = new Thickness(bezel);
         Device.CornerRadius = new CornerRadius(radius + bezel + Device.BorderThickness.Left);
-        Display.CornerRadius = new CornerRadius(radius);
+        Display.CornerRadius = WallpaperFrame.CornerRadius = new CornerRadius(radius);
         Clock.Visibility = height < SmallSide - 40 ? Visibility.Collapsed : Visibility.Visible;
 
         var camera = look.Camera * side;

@@ -11,6 +11,8 @@ namespace Vertolis.Setup;
 internal sealed class FormatCard
 {
     private const double HintOpacity = 0.82;
+    /// <summary>The one of the other cards of the window, OverlayCornerRadius in Windows.</summary>
+    private const double CardRadius = 8;
 
     private readonly Border fill = new() { Padding = new Thickness(14, 9, 14, 10) };
     private readonly TextBlock title;
@@ -32,6 +34,7 @@ internal sealed class FormatCard
             Padding = new Thickness(0),
             Content = fill,
         };
+        Control.CornerRadius = new CornerRadius(CardRadius);
         fill.CornerRadius = Control.CornerRadius;
         Control.Click += (_, _) => chosen();
         AutomationProperties.SetName(Control, choice.Title);

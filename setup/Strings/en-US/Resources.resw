@@ -534,4 +534,34 @@
   <data name="RestartAndroid" xml:space="preserve">
     <value>Restart</value>
   </data>
+  <data name="ResourcesTitle" xml:space="preserve">
+    <value>What Android uses</value>
+  </data>
+  <data name="Processor" xml:space="preserve">
+    <value>Processor</value>
+  </data>
+  <data name="Disk" xml:space="preserve">
+    <value>Disk</value>
+  </data>
+  <data name="Network" xml:space="preserve">
+    <value>Network</value>
+  </data>
+  <data name="Storage" xml:space="preserve">
+    <value>{0} stored</value>
+  </data>
+  <data name="ReceivedSent" xml:space="preserve">
+    <value>↓ {0}  ↑ {1}</value>
+  </data>
+  <data name="PerSecond" xml:space="preserve">
+    <value>{0}/s</value>
+  </data>
+  <data name="MemoryUse" xml:space="preserve">
+    <value>Memory</value>
+  </data>
+  <data name="OfComputer" xml:space="preserve">
+    <value>of the computer</value>
+  </data>
+  <data name="ShareOfComputer" xml:space="preserve">
+    <value>{0} of the computer</value>
+  </data>
 </root>

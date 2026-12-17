@@ -49,6 +49,12 @@
                                 <ThemeShadow />
                             </Border.Shadow>
                             <Grid x:Name="Display">
+                                <Border x:Name="WallpaperFrame">
+                                    <Image
+                                        x:Name="Wallpaper"
+                                        Source="ms-appx:///Assets/Wallpaper.jpg"
+                                        Stretch="UniformToFill" />
+                                </Border>
                                 <StackPanel x:Name="Clock" Margin="20,26,20,0" Spacing="2">
                                     <TextBlock
                                         x:Name="Time"
@@ -172,6 +178,19 @@
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
                     </Grid>
+                    <StackPanel x:Name="ResourcesSection" Visibility="Collapsed">
+                        <TextBlock x:Name="ResourcesTitle" Style="{StaticResource SectionTitleStyle}" />
+                        <Grid x:Name="ResourceTiles" ColumnSpacing="8" RowSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                        </Grid>
+                    </StackPanel>
                 </StackPanel>
             </Grid>
         </Grid>

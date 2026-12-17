@@ -28,6 +28,12 @@ internal static class Units
         _ => Texts.Get("Kilobytes", Whole.Format(bytes / Kilobyte)),
     };
 
+    public static string Rate(double bytesPerSecond) => Texts.Get("PerSecond", Size((long)bytesPerSecond));
+
+    /// <summary>With a tenth below ten, where it still says something.</summary>
+    public static string Percent(double percent) =>
+        Texts.Get("Percent", percent < 10 ? Tenths.Format(percent) : Whole.Format(percent));
+
     /// <summary>Android counts in milliseconds since 1970.</summary>
     public static string Date(long milliseconds) =>
         ShortDate.Format(DateTimeOffset.FromUnixTimeMilliseconds(milliseconds).ToLocalTime());
