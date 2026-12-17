@@ -52,7 +52,8 @@ class PackageFile(private val context: Context, private val directory: File, rec
                 "Android $minimumSdk or later for ${Build.VERSION.SDK_INT}, installed ${installed?.longVersionCode}",
         )
         return when {
-            processors.isNotEmpty() && Build.SUPPORTED_ABIS.none { it in processors } -> "processor"
+            processors.isNotEmpty() && Build.SUPPORTED_ABIS.none { it in processors } ->
+                if (TRANSLATED in processors) "processor" else "old_processor"
             minimumSdk > Build.VERSION.SDK_INT -> "android_version"
             installed == null -> null
             !hasSameSigner() -> "signature"
@@ -87,7 +88,7 @@ class PackageFile(private val context: Context, private val directory: File, rec
             }
         }.distinct()
 
-    /** Takes the APKs out of a bundle, without those made for other processors. */
+    /** Takes the APKs out of a bundle, only with those made for the processor that suits it best. */
     private fun extract(received: File): List<File> = ZipFile(received).use { zip ->
         if (zip.getEntry("AndroidManifest.xml") != null) return listOf(received)
         val entries = zip.entries().asSequence()
@@ -99,11 +100,10 @@ class PackageFile(private val context: Context, private val directory: File, rec
                 zip.getInputStream(entry).use { source -> target.outputStream().use(source::copyTo) }
             }
         }
-        val usable = apks.filter { apk ->
-            processors(apk).let { it.isEmpty() || Build.SUPPORTED_ABIS.any(it::contains) }
-        }
+        val known = apks.associateWith(::processors)
         // Without any usable library, the reason is better explained with all of them.
-        if (apks.any { processors(it).isNotEmpty() } && usable.none { processors(it).isNotEmpty() }) apks else usable
+        val best = Build.SUPPORTED_ABIS.firstOrNull { abi -> known.values.any { abi in it } } ?: return@use apks
+        known.filterValues { it.isEmpty() || best in it }.keys.toList()
     }
 
     private fun processors(apk: File): Set<String> = ZipFile(apk).use { zip ->
@@ -112,6 +112,9 @@ class PackageFile(private val context: Context, private val directory: File, rec
 
     private companion object {
         const val DETAILS = PackageManager.GET_PERMISSIONS or PackageManager.GET_SIGNING_CERTIFICATES
+
+        /** The processor whose apps Android can open with the translator. */
+        const val TRANSLATED = "arm64-v8a"
         val NATIVE_LIBRARY = Regex("lib/([^/]+)/[^/]+\\.so")
 
         /** Google's bundles also hold whole apps, for old versions of Android. */
