@@ -2,11 +2,8 @@ package org.vertolis.agent
 
 import android.content.Context
 import android.graphics.PointF
-import android.hardware.input.InputManagerGlobal
 import android.os.SystemClock
 import android.view.InputDevice
-import android.view.InputEvent
-import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ViewConfiguration
@@ -118,7 +115,7 @@ class Pointer(private val context: Context) {
         touch(display, state, MotionEvent.ACTION_DOWN, start.x, start.y)
     }
 
-    private fun touch(display: Int, state: State, action: Int, x: Float, y: Float) = inject(
+    private fun touch(display: Int, state: State, action: Int, x: Float, y: Float) = Input.inject(
         display,
         MotionEvent.obtain(
             state.downTime, SystemClock.uptimeMillis(), action, x, y, 1f, 1f, 0, 1f, 1f, 0, 0,
@@ -127,14 +124,7 @@ class Pointer(private val context: Context) {
 
     private fun goBack(display: Int) {
         Probe.acted("back")
-        val now = SystemClock.uptimeMillis()
-        for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
-            val event = KeyEvent(
-                now, now, action, KeyEvent.KEYCODE_BACK, 0, 0,
-                KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD,
-            )
-            inject(display, event)
-        }
+        Input.press(display, KeyEvent.KEYCODE_BACK)
     }
 
     private fun send(
@@ -164,13 +154,7 @@ class Pointer(private val context: Context) {
             1f, 1f, 0, 0, InputDevice.SOURCE_MOUSE, 0,
         )
         if (button != 0) SET_ACTION_BUTTON.invoke(event, button)
-        inject(display, event)
-    }
-
-    private fun inject(display: Int, event: InputEvent) {
-        SET_DISPLAY.invoke(event, display)
-        InputManagerGlobal.getInstance().injectInputEvent(event, WITHOUT_WAITING)
-        if (event is MotionEvent) event.recycle()
+        Input.inject(display, event)
     }
 
     private fun buttons(keys: Int) = BUTTONS.entries.sumOf { (key, button) -> if (keys and key != 0) button else 0 }
@@ -198,11 +182,7 @@ class Pointer(private val context: Context) {
             MotionEvent.ACTION_SCROLL,
         )
 
-        /** `InputManager.INJECT_INPUT_EVENT_MODE_ASYNC`. */
-        const val WITHOUT_WAITING = 0
-
-        // These methods are not in the public SDK.
-        val SET_DISPLAY = InputEvent::class.java.getMethod("setDisplayId", Int::class.java)
+        // Not in the public SDK.
         val SET_ACTION_BUTTON = MotionEvent::class.java.getMethod("setActionButton", Int::class.java)
     }
 }

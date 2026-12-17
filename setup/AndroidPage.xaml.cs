@@ -27,6 +27,9 @@ internal sealed partial class AndroidPage : Page
     private const double VolumeKeyPlace = 0.31;
     private const double VolumeKeyLength = 0.14;
     private const double NarrowPage = 820;
+    /// <summary>The height of the buttons under the phone, and the room above them.</summary>
+    private const double ControlsHeight = 50;
+    private const double ControlsGap = 18;
     private const int MostIcons = 4;
     private const double IconSize = 44;
     private const string OtherWindowGlyph = "\uE8A7";
@@ -93,6 +96,13 @@ internal sealed partial class AndroidPage : Page
         OpenInWindowText.Text = Texts.Get("OpenInWindow");
         ToolTipService.SetToolTip(OpenInWindow, Texts.Get("OpenInWindow"));
         ShowHere.Content = Texts.Get("ShowHere");
+        Controls.Height = ControlsHeight;
+        Controls.Margin = new Thickness(0, ControlsGap, 0, 0);
+        foreach (var button in ControlButtons.Children.OfType<AppBarButton>())
+        {
+            button.Label = Texts.Get("Button_" + button.Tag);
+            ToolTipService.SetToolTip(button, button.Label);
+        }
         SizeChanged += (_, args) => Arrange(args.NewSize.Width < NarrowPage);
         LayoutUpdated += (_, _) => ReportPlace();
         Scroller.SizeChanged += (_, _) => FitPhone();
@@ -155,6 +165,10 @@ internal sealed partial class AndroidPage : Page
         var isChanging = overview.IsStarting || overview.IsStopping;
         var isBusy = isAsking || isChanging;
         Open.IsEnabled = OpenInWindow.IsEnabled = Stop.IsEnabled = Restart.IsEnabled = ShowHere.IsEnabled = !isBusy;
+        foreach (var button in ControlButtons.Children.OfType<AppBarButton>())
+        {
+            button.IsEnabled = isHere && !isChanging;
+        }
         Open.Content = Texts.Get(overview.IsRunning ? "ShowHere" : "OpenAndroid");
         Activity.IsActive = isChanging;
         Activity.Visibility = isChanging ? Visibility.Visible : Visibility.Collapsed;
@@ -390,8 +404,7 @@ internal sealed partial class AndroidPage : Page
         Device.Background = frameColor;
         Device.Translation = Lifted;
         Device.BorderThickness = new Thickness(hasFrame ? RimThickness : 0);
-        var largestWidth = Math.Max(SmallSide, Preview.ActualWidth - 2 * PreviewMargin);
-        var largestHeight = Math.Max(SmallestHeight, Scroller.ActualHeight - Columns.Padding.Top - Columns.Padding.Bottom - 2 * PreviewMargin);
+        var (largestWidth, largestHeight) = RoomForPhone();
         // The frame takes a part of the room, which depends on the size of the screen.
         var roughScale = Math.Min(largestWidth / choice.Width, largestHeight / choice.Height);
         var frame = hasFrame ? 2 * (look.Bezel * Math.Min(choice.Width, choice.Height) * roughScale + RimThickness) : 0;
@@ -425,8 +438,7 @@ internal sealed partial class AndroidPage : Page
     /// </summary>
     private void ShowOfficial(OfficialFrame official, bool atOnce)
     {
-        var largestWidth = Math.Max(SmallSide, Preview.ActualWidth - 2 * PreviewMargin);
-        var largestHeight = Math.Max(SmallestHeight, Scroller.ActualHeight - Columns.Padding.Top - Columns.Padding.Bottom - 2 * PreviewMargin);
+        var (largestWidth, largestHeight) = RoomForPhone();
         var scale = Math.Min(largestWidth / official.Size.Width, largestHeight / official.Size.Height);
         FrameImage.Source = Picture(official.Picture);
         (FrameImage.Width, FrameImage.Height) = (official.Size.Width * scale, official.Size.Height * scale);
@@ -449,6 +461,12 @@ internal sealed partial class AndroidPage : Page
         Clock.Visibility = height < SmallSide - 40 ? Visibility.Collapsed : Visibility.Visible;
         ResizeScreen(width, height, atOnce);
     }
+
+    /// <summary>The phone is as large as the page allows, with its buttons under it.</summary>
+    private (double Width, double Height) RoomForPhone() => (
+        Math.Max(SmallSide, Preview.ActualWidth - 2 * PreviewMargin),
+        Math.Max(SmallestHeight, Scroller.ActualHeight - Columns.Padding.Top - Columns.Padding.Bottom
+            - 2 * PreviewMargin - ControlsGap - ControlsHeight));
 
     private BitmapImage Picture(string name)
     {
@@ -527,6 +545,18 @@ internal sealed partial class AndroidPage : Page
     private void OnStop(object sender, RoutedEventArgs e) => Ask(new JsonObject { ["type"] = "stop" });
 
     private void OnRestart(object sender, RoutedEventArgs e) => Ask(new JsonObject { ["type"] = "restart" });
+
+    private async void OnPress(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            await BackgroundProgram.AskAsync(new JsonObject { ["type"] = "press", ["button"] = (string)((FrameworkElement)sender).Tag });
+        }
+        catch (Exception failure)
+        {
+            ShowFailure(failure);
+        }
+    }
 
     private async void Ask(JsonObject request)
     {

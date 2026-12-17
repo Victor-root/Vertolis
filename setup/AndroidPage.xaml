@@ -23,6 +23,10 @@
                 </Grid.RowDefinitions>
 
                 <Grid x:Name="Preview" MinHeight="420" VerticalAlignment="Center">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
                     <Grid
                         x:Name="Body"
                         HorizontalAlignment="Center"
@@ -136,6 +140,82 @@
                             VerticalAlignment="Top"
                             Fill="#1A2024" />
                     </Grid>
+                    <!--  The buttons of the phone, which Android does not draw while it shows here.  -->
+                    <Border
+                        x:Name="Controls"
+                        Grid.Row="1"
+                        Padding="4"
+                        HorizontalAlignment="Center"
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="{StaticResource OverlayCornerRadius}">
+                        <!--  Each one says to the background program the button that its tag names.  -->
+                        <StackPanel x:Name="ControlButtons" Orientation="Horizontal">
+                            <AppBarButton
+                                Width="40"
+                                Height="40"
+                                Click="OnPress"
+                                LabelPosition="Collapsed"
+                                Tag="back">
+                                <AppBarButton.Icon>
+                                    <FontIcon Glyph="&#xE72B;" />
+                                </AppBarButton.Icon>
+                            </AppBarButton>
+                            <AppBarButton
+                                Width="40"
+                                Height="40"
+                                Click="OnPress"
+                                LabelPosition="Collapsed"
+                                Tag="home">
+                                <AppBarButton.Icon>
+                                    <FontIcon Glyph="&#xE80F;" />
+                                </AppBarButton.Icon>
+                            </AppBarButton>
+                            <AppBarButton
+                                Width="40"
+                                Height="40"
+                                Click="OnPress"
+                                LabelPosition="Collapsed"
+                                Tag="recents">
+                                <AppBarButton.Icon>
+                                    <FontIcon Glyph="&#xE7C4;" />
+                                </AppBarButton.Icon>
+                            </AppBarButton>
+                            <AppBarSeparator />
+                            <AppBarButton
+                                Width="40"
+                                Height="40"
+                                Click="OnPress"
+                                LabelPosition="Collapsed"
+                                Tag="volume_down">
+                                <AppBarButton.Icon>
+                                    <FontIcon Glyph="&#xE993;" />
+                                </AppBarButton.Icon>
+                            </AppBarButton>
+                            <AppBarButton
+                                Width="40"
+                                Height="40"
+                                Click="OnPress"
+                                LabelPosition="Collapsed"
+                                Tag="volume_up">
+                                <AppBarButton.Icon>
+                                    <FontIcon Glyph="&#xE995;" />
+                                </AppBarButton.Icon>
+                            </AppBarButton>
+                            <AppBarSeparator />
+                            <AppBarButton
+                                Width="40"
+                                Height="40"
+                                Click="OnPress"
+                                LabelPosition="Collapsed"
+                                Tag="power">
+                                <AppBarButton.Icon>
+                                    <FontIcon Glyph="&#xE7E8;" />
+                                </AppBarButton.Icon>
+                            </AppBarButton>
+                        </StackPanel>
+                    </Border>
                 </Grid>
 
                 <StackPanel x:Name="Choices" Grid.Column="1" VerticalAlignment="Center">

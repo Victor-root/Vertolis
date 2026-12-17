@@ -3,7 +3,7 @@
     <bool name="config_localDisplaysMirrorContent">false</bool>
     <bool name="config_disableLockscreenByDefault">true</bool>
 
-    <!-- Only the whole phone shows it, see the bare overlay. -->
+    <!-- Only the whole phone in a window of its own shows it, see the buttonless overlay. -->
     <bool name="config_showNavigationBar">true</bool>
 
     <!-- The desktop answers instead of the user, who may not even see Android. -->

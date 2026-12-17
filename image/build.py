@@ -96,14 +96,13 @@ UNSUPPORTED_PROCESSOR = ",arm64-v8a"
 # Android prefers its own value for one of these screens to the general one of an overlay.
 SCREENS = ("land", "sw600dp", "sw720dp", "sw900dp", "sw1500dp-110dpi", "sw1900dp-90dpi")
 OVERLAYS = ("framework", "launcher", "settings", "systemui")
-# This one is turned off while the desktop shows the whole phone. It has a partition of its own, as these
-# settings replace the ones that the overlays of a partition have by themselves.
-SWITCHED_OVERLAY = "bare"
-SWITCHED_OVERLAY_SETTINGS = f"""\
-<config>
-    <overlay package="org.vertolis.overlay.{SWITCHED_OVERLAY}" mutable="true" enabled="true" />
-</config>
-"""
+# These are turned on and off by the agent, depending on what the desktop shows. They have a partition of
+# their own, as these settings replace the ones that the overlays of a partition have by themselves.
+SWITCHED_OVERLAYS = ("bare", "buttonless")
+SWITCHED_OVERLAY_SETTINGS = "<config>\n{}</config>\n".format("".join(
+    f'    <overlay package="org.vertolis.overlay.{name}" mutable="true" enabled="true" />\n'
+    for name in SWITCHED_OVERLAYS
+))
 
 # The base image is made for developers: anybody who reaches it through adb is root.
 PRODUCT_PROPERTIES = """\
@@ -421,7 +420,10 @@ def customize(partitions, gpu_driver, build_tools, debug, work):
     overlay_settings.write_text(SWITCHED_OVERLAY_SETTINGS)
     added_to_odm = {
         "overlay/config/config.xml": overlay_settings,
-        f"overlay/Vertolis-{SWITCHED_OVERLAY}.apk": build_overlay(build_tools, framework, SWITCHED_OVERLAY, work),
+        **{
+            f"overlay/Vertolis-{name}.apk": build_overlay(build_tools, framework, name, work)
+            for name in SWITCHED_OVERLAYS
+        },
         "etc/build_vertolis_arm.prop": HERE / "arm.prop",
     }
     added = {

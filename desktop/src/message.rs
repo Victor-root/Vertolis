@@ -86,6 +86,22 @@ pub enum Request {
     Stop,
     /// Stops Android and starts it again, with the phone where it was.
     Restart,
+    /// A button under the phone in the main window.
+    Press {
+        button: Button,
+    },
+}
+
+/// The buttons of a phone, which the main window draws under it instead of Android.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Button {
+    Back,
+    Home,
+    Recents,
+    VolumeDown,
+    VolumeUp,
+    Power,
 }
 
 #[derive(Debug, Deserialize, Serialize)]

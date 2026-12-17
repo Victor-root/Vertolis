@@ -55,8 +55,10 @@ class RequestHandler(
                     request.getInt("width"),
                     request.getInt("height"),
                     request.getInt("density"),
+                    request.getBoolean("buttons"),
                 )
             }
+            "press" -> done { Input.press(request.getInt("display"), request.getString("button")) }
             "hide_phone" -> done { windows.hidePhone() }
             "go_home" -> done { windows.goHome() }
             "ping" -> JSONObject()

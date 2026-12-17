@@ -61,6 +61,9 @@ class DesktopWindows(private val context: Context) {
     /** The display that shows the whole phone, if any. */
     private var phone: Int? = null
 
+    /** Whether the whole phone shows the navigation buttons of Android. */
+    private var hasButtons = false
+
     /** The app that the user sees, if any. */
     @Volatile
     var packageInFront: String? = null
@@ -101,14 +104,21 @@ class DesktopWindows(private val context: Context) {
 
     /**
      * A single app has no system bars. They cannot be removed: the overlay leaves one pixel of the status
-     * bar, and nothing must show in that pixel.
+     * bar, and nothing must show in that pixel. The whole phone has its navigation buttons only if the
+     * desktop has none under it.
      */
-    private fun useSystemBars(wanted: Boolean) {
-        OverlayManager::class.java
-            .getMethod("setEnabled", String::class.java, Boolean::class.java, UserHandle::class.java)
-            .invoke(context.getSystemService(OverlayManager::class.java), BARE_OVERLAY, !wanted, Process.myUserHandle())
+    private fun useSystemBars(wanted: Boolean, buttons: Boolean = false) {
+        useOverlay(BARE_OVERLAY, !wanted)
+        useOverlay(BUTTONLESS_OVERLAY, !buttons)
+        hasButtons = buttons
         StatusBarManager::class.java.getMethod("disable", Int::class.java)
             .invoke(context.getSystemService(StatusBarManager::class.java), if (wanted) 0 else EVERYTHING)
+    }
+
+    private fun useOverlay(name: String, wanted: Boolean) {
+        OverlayManager::class.java
+            .getMethod("setEnabled", String::class.java, Boolean::class.java, UserHandle::class.java)
+            .invoke(context.getSystemService(OverlayManager::class.java), name, wanted, Process.myUserHandle())
     }
 
     /** Sends the current state of every display, then each change. */
@@ -135,11 +145,11 @@ class DesktopWindows(private val context: Context) {
         applySize(display, done)
     }
 
-    /** Shows the whole phone in the top left corner of a display. */
-    fun showPhone(display: Int, width: Int, height: Int, density: Int) = await { done ->
+    /** Shows the whole phone in the top left corner of a display, with its navigation buttons or not. */
+    fun showPhone(display: Int, width: Int, height: Int, density: Int, buttons: Boolean) = await { done ->
         val screen = requireNotNull(displays.getDisplay(display)) { "display $display is gone" }.mode
+        if (phone != display || hasButtons != buttons) useSystemBars(true, buttons)
         if (phone != display) {
-            useSystemBars(true)
             phone = display
             areas[display]?.let { area ->
                 organizer.applyTransaction(
@@ -370,6 +380,7 @@ class DesktopWindows(private val context: Context) {
         val DARK_BACKGROUND = Color.rgb(0x20, 0x20, 0x20)
         const val BEHIND_EVERYTHING = -1
         const val BARE_OVERLAY = "org.vertolis.overlay.bare"
+        const val BUTTONLESS_OVERLAY = "org.vertolis.overlay.buttonless"
         const val HOME_TIMEOUT_MS = 2000L
         const val HOME_POLL_MS = 30L
         /** Without a new image for this long, the picture is still. */

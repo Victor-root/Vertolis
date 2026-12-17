@@ -42,6 +42,7 @@ use crate::journal;
 use crate::keyboard::Keymap;
 use crate::library::InstalledApp;
 use crate::library::Library;
+use crate::message::Button;
 use crate::network::SharedPorts;
 use crate::notifications::Notification;
 use crate::notifications::Notifications;
@@ -111,8 +112,10 @@ struct Display {
     is_held: bool,
     /// The format of the phone that it shows, instead of a single app.
     phone: Option<Format>,
-    /// Whether the phone shows in the main window of Vertolis.
+    /// Whether the phone shows in the main window of Vertolis, which then has its buttons.
     at_home: bool,
+    /// Whether Android draws the navigation buttons of the phone that it shows.
+    has_buttons: bool,
 }
 
 impl Session {
@@ -322,6 +325,10 @@ impl Session {
         self.has_home.get()
     }
 
+    pub async fn press(&self, button: Button) -> Result<()> {
+        self.agent()?.press(MAIN_DISPLAY, button).await
+    }
+
     /// Where the main window keeps room for the phone, or none while it does not show it.
     pub fn set_home(&self, home: Option<Home>) {
         self.has_home.set(home.is_some());
@@ -337,7 +344,10 @@ impl Session {
         self.desktop.embed(MAIN_DISPLAY, at_home);
         self.change(MAIN_DISPLAY, |known| known.at_home = at_home);
         if self.read(MAIN_DISPLAY, |known| known.phone == Some(format)) {
-            self.desktop.show(MAIN_DISPLAY, self.phone()).await;
+            // Its buttons may go to the main window or come back.
+            if let Some(window) = self.desktop.show(MAIN_DISPLAY, self.phone()).await {
+                self.lay_phone_out(&self.agent()?, MAIN_DISPLAY, window).await?;
+            }
             return Ok(());
         }
         let agent = self.agent()?;
@@ -415,7 +425,8 @@ impl Session {
         };
         let shape = format.size();
         let size = (window.width as i32, window.height as i32);
-        if self.read(display, |known| known.at_home) && !same_proportions(shape, size) {
+        let at_home = self.read(display, |known| known.at_home);
+        if at_home && !same_proportions(shape, size) {
             return Ok(false);
         }
         let (width, height) = fit(shape, size);
@@ -428,12 +439,17 @@ impl Session {
             // Rounded down, so that no tablet falls under the size that makes it one.
             density: ANDROID_DPI * width as u32 / shape.0 as u32,
         };
-        if self.read(display, |known| known.area) == Some(area) {
+        if self.read(display, |known| {
+            known.area == Some(area) && known.has_buttons != at_home
+        }) {
             return Ok(true);
         }
-        log::info!("the phone gets {area:?}");
-        agent.show_phone(display, area).await?;
-        self.change(display, |known| known.area = Some(area));
+        log::info!("the phone gets {area:?}, at home: {at_home}");
+        agent.show_phone(display, area, !at_home).await?;
+        self.change(display, |known| {
+            known.area = Some(area);
+            known.has_buttons = !at_home;
+        });
         let part = Part {
             width: area.width as u16,
             height: area.height as u16,

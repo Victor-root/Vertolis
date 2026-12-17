@@ -564,4 +564,22 @@
   <data name="ShareOfComputer" xml:space="preserve">
     <value>{0} of the computer</value>
   </data>
+  <data name="Button_back" xml:space="preserve">
+    <value>Back</value>
+  </data>
+  <data name="Button_home" xml:space="preserve">
+    <value>Home</value>
+  </data>
+  <data name="Button_recents" xml:space="preserve">
+    <value>Recent apps</value>
+  </data>
+  <data name="Button_volume_down" xml:space="preserve">
+    <value>Volume down</value>
+  </data>
+  <data name="Button_volume_up" xml:space="preserve">
+    <value>Volume up</value>
+  </data>
+  <data name="Button_power" xml:space="preserve">
+    <value>Power button</value>
+  </data>
 </root>

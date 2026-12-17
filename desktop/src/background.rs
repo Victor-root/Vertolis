@@ -172,6 +172,7 @@ async fn answer(
         Request::ChangeSettings(changes) => keeper.change(changes).await?,
         Request::Overview => return Ok(keeper.session.overview().await),
         Request::Home { place } => keeper.session.set_home(place),
+        Request::Press { button } => keeper.session.press(button).await?,
         Request::ChangeApp { package, change } => {
             keeper.session.library().lock().await.change(&package, change)?;
         }

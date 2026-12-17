@@ -40,6 +40,7 @@ use crate::journal;
 use crate::keyboard::Keymap;
 use crate::library::InstalledApp;
 use crate::message;
+use crate::message::Button;
 use crate::notifications::Notification;
 use crate::notifications::Reaction;
 use crate::preferences::Preferences;
@@ -297,9 +298,17 @@ impl Agent {
         self.order(with_area("resize", display, area)).await
     }
 
-    /// Shows the whole phone with a screen of this size, in the top left corner of the display.
-    pub async fn show_phone(&self, display: u32, area: Area) -> Result<()> {
-        self.order(with_area("show_phone", display, area)).await
+    /// Shows the whole phone with a screen of this size, in the top left corner of the display, with
+    /// the navigation buttons of Android or without them.
+    pub async fn show_phone(&self, display: u32, area: Area, buttons: bool) -> Result<()> {
+        let mut request = with_area("show_phone", display, area);
+        request["buttons"] = buttons.into();
+        self.order(request).await
+    }
+
+    pub async fn press(&self, display: u32, button: Button) -> Result<()> {
+        self.tell(json!({"type": "press", "display": display, "button": button}))
+            .await
     }
 
     /// Goes back to a single app on each display.

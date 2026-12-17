@@ -1,0 +1,16 @@
+<!--
+    On while Android needs no buttons of its own: each app in its own window, or the whole phone in the
+    main window of Vertolis, which has buttons under it.
+-->
+<resources>
+    <dimen name="navigation_bar_height">0px</dimen>
+    <dimen name="navigation_bar_height_landscape">0px</dimen>
+    <dimen name="navigation_bar_height_portrait">0px</dimen>
+    <dimen name="navigation_bar_width">0px</dimen>
+    <dimen name="navigation_bar_frame_height">0px</dimen>
+    <dimen name="navigation_bar_frame_height_landscape">0px</dimen>
+    <dimen name="navigation_bar_gesture_height">0px</dimen>
+    <dimen name="taskbar_frame_height">0px</dimen>
+    <dimen name="taskbar_stashed_size">0px</dimen>
+    <dimen name="config_backGestureInset">0dp</dimen>
+</resources>
