@@ -43,6 +43,8 @@ class HostConnection(
         val output = socket.output
         send(output, JSONObject().put("type", "hello").put("protocol", PROTOCOL))
         Journal.listen { line -> sendEvent(output, line) }
+        NotificationRelay.listener = { event -> sendEvent(output, event) }
+        handler.clipboard.listen { event -> sendEvent(output, event) }
         sharing.listen { event -> sendEvent(output, event) }
         LinkActivity.listener = { link -> sendEvent(output, JSONObject().put("type", "link").put("link", link)) }
         windows.listen { event -> sendEvent(output, event) }

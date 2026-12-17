@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.PowerManager
+import android.widget.Toast
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -20,6 +21,7 @@ class RequestHandler(
     private val preferences = Preferences(context)
     private val manager = AppManager(context)
     private val adb = Adb(context)
+    val clipboard = Clipboard(context)
 
     init {
         preferences.useFullVolume()
@@ -64,7 +66,18 @@ class RequestHandler(
                 counter.show(request.getBoolean("frame_counter"))
                 adb.enable(request.getBoolean("adb"))
                 sharing.enable(request.getBoolean("shared_network"))
+                clipboard.isEnabled = request.getBoolean("shared_clipboard")
+                NotificationRelay.enable(context, request.getBoolean("notifications"))
             }
+            "clipboard" -> done { clipboard.receive(request.getString("text"), request.getBoolean("secret")) }
+            "open_notification" -> done { NotificationRelay.open(request.getString("key")) }
+            "dismiss_notification" -> done { NotificationRelay.dismiss(request.getString("key")) }
+            "say" -> done {
+                context.mainExecutor.execute {
+                    Toast.makeText(context, request.getString("text"), Toast.LENGTH_SHORT).show()
+                }
+            }
+            "save_file" -> store.save(request.getInt("port"), request.getLong("size"), request.getString("name"))
             "allow_adb" -> done { adb.allow(request.getString("key")) }
             "relay" -> done { Relay.start(request.getInt("port"), request.getInt("target")) }
             "details" -> manager.describe(request.getString("package"))
@@ -155,7 +168,7 @@ class RequestHandler(
     private companion object {
         val SLOW_REQUESTS = setOf(
             "receive", "install", "discard", "uninstall", "resize", "details", "allow", "clear_cache", "clear_data",
-            "hide_phone",
+            "hide_phone", "save_file",
         )
     }
 }

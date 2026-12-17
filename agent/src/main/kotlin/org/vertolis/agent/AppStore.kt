@@ -2,6 +2,7 @@ package org.vertolis.agent
 
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -10,8 +11,11 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageInstaller.SessionParams
 import android.content.pm.PackageManager
+import android.provider.MediaStore
+import android.webkit.MimeTypeMap
 import java.io.File
 import java.io.InputStream
+import java.io.OutputStream
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
@@ -115,16 +119,43 @@ class AppStore(private val context: Context) {
             .put("size", app.sourceDir.let(::File).parentFile?.walkBottomUp()?.sumOf(File::length) ?: 0)
     }
 
-    private fun save(source: InputStream, target: File, size: Long) {
-        target.outputStream().use { output ->
-            val buffer = ByteArray(BUFFER)
-            var left = size
-            while (left > 0) {
-                val count = source.read(buffer, 0, minOf(left, buffer.size.toLong()).toInt())
-                if (count < 0) throw IllegalStateException("the transfer was interrupted")
-                output.write(buffer, 0, count)
-                left -= count
+    /** Puts a file of the desktop in the downloads, and returns the name that it got there. */
+    fun save(port: Int, size: Long, name: String): JSONObject {
+        val type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(MediaStore.MediaColumns.MIME_TYPE, type ?: "application/octet-stream")
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val resolver = context.contentResolver
+        val target = requireNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)) {
+            "the downloads cannot hold this file"
+        }
+        try {
+            HostSocket(port).use { socket ->
+                resolver.openOutputStream(target)!!.use { save(socket.input, it, size) }
             }
+        } catch (e: Exception) {
+            resolver.delete(target, null, null)
+            throw e
+        }
+        resolver.update(target, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+        val saved = resolver.query(target, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)
+            ?.use { if (it.moveToFirst()) it.getString(0) else null }
+        return JSONObject().put("name", saved ?: name)
+    }
+
+    private fun save(source: InputStream, target: File, size: Long) =
+        target.outputStream().use { save(source, it, size) }
+
+    private fun save(source: InputStream, output: OutputStream, size: Long) {
+        val buffer = ByteArray(BUFFER)
+        var left = size
+        while (left > 0) {
+            val count = source.read(buffer, 0, minOf(left, buffer.size.toLong()).toInt())
+            if (count < 0) throw IllegalStateException("the transfer was interrupted")
+            output.write(buffer, 0, count)
+            left -= count
         }
     }
 

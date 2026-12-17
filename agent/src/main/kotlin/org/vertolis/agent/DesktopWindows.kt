@@ -352,9 +352,9 @@ class DesktopWindows(private val context: Context) {
             ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT,
         )
 
-        /** The flags of `StatusBarManager.disable` for the shade, icons, clock, and navigation buttons. */
+        /** The flags of `StatusBarManager.disable` for the shade, icons, alerts, clock and navigation buttons. */
         const val EVERYTHING =
-            0x00010000 or 0x00020000 or 0x00100000 or 0x00800000 or 0x00200000 or 0x00400000 or 0x01000000
+            0x00010000 or 0x00020000 or 0x00100000 or 0x00800000 or 0x00040000 or 0x00200000 or 0x00400000 or 0x01000000
 
         // These fields are not in the public SDK.
         val DISPLAY = TaskInfo::class.java.getField("displayId")
