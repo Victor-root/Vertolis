@@ -60,6 +60,8 @@ use windows::core::w;
 
 use crate::clipboard;
 use crate::clipboard::Copied;
+use crate::cover;
+use crate::cover::Cover;
 use crate::format::Format;
 use crate::format::fit;
 use crate::home;
@@ -277,6 +279,7 @@ impl Desktop {
                         displays: HashMap::new(),
                         waiting: None,
                         home: None,
+                        cover: None,
                         follower: None,
                     }),
                 };
@@ -582,7 +585,7 @@ impl WindowThread {
         let Ok(mut windows) = self.windows.try_borrow_mut() else {
             return;
         };
-        if windows.home.map(|home| home.window) != Some(changed.0 as isize) {
+        if windows.home.as_ref().map(|home| home.window) != Some(changed.0 as isize) {
             return;
         }
         match event {
@@ -663,7 +666,15 @@ fn create_owner() -> Result<isize> {
             lpszClassName: WAITING_CLASS_NAME,
             ..class
         };
-        if RegisterClassW(&class) == 0 || RegisterClassW(&waiting_class) == 0 {
+        let cover_class = WNDCLASSW {
+            lpfnWndProc: Some(cover::procedure),
+            lpszClassName: cover::CLASS_NAME,
+            ..class
+        };
+        if RegisterClassW(&class) == 0
+            || RegisterClassW(&waiting_class) == 0
+            || RegisterClassW(&cover_class) == 0
+        {
             return Err(windows::core::Error::from_win32().into());
         }
         // Windows tells only top level windows about the theme and the end of the session.
@@ -713,6 +724,8 @@ struct Windows {
     displays: HashMap<u32, DisplayWindow>,
     waiting: Option<WaitingWindow>,
     home: Option<Home>,
+    /// Over the window of the phone while it shows in `home`.
+    cover: Option<Cover>,
     follower: Option<Follower>,
 }
 
@@ -756,7 +769,7 @@ impl Windows {
                     && let Some(handle) = entry.handle.map(window)
                 {
                     match (&self.home, entry.embedded) {
-                        (Some(home), true) => home.attach(handle, true),
+                        (Some(_), true) => self.attach(handle, true),
                         (None, true) => {}
                         (_, false) => show(handle, entry.maximized),
                     }
@@ -797,6 +810,9 @@ impl Windows {
                     && let Some(handle) = entry.handle.map(window)
                 {
                     home::detach(handle);
+                    if let Some(cover) = &self.cover {
+                        cover.hide();
+                    }
                     // Its place in the main window says nothing of where its own window goes.
                     entry.app = None;
                 }
@@ -806,8 +822,15 @@ impl Windows {
 
     fn set_home(&mut self, home: Option<Home>) {
         let home = home.filter(Home::exists);
-        if self.home.map(|home| home.window) != home.map(|home| home.window) {
-            self.follower = home.and_then(|home| Follower::new(&home, Some(home_changed)));
+        if self.home.as_ref().map(|home| home.window) != home.as_ref().map(|home| home.window) {
+            self.follower = home
+                .as_ref()
+                .and_then(|home| Follower::new(home, Some(home_changed)));
+            self.cover = home.as_ref().and_then(|home| {
+                Cover::new(home.host())
+                    .inspect_err(|error| log::warn!("the phone cannot have smooth corners: {error}"))
+                    .ok()
+            });
         }
         let appears = self.home.is_none();
         self.home = home;
@@ -816,20 +839,30 @@ impl Windows {
 
     /// Lays the windows over their place, or hides them while the main window has none. Those that
     /// are hidden while Android draws them anew stay so.
-    fn follow_home(&self, appears: bool) {
-        for entry in self
+    fn follow_home(&mut self, appears: bool) {
+        let shown: Vec<HWND> = self
             .displays
             .values()
             .filter(|entry| entry.embedded && entry.app.is_some())
-        {
-            let Some(handle) = entry.handle.map(window) else {
-                continue;
-            };
-            match &self.home {
+            .filter_map(|entry| entry.handle.map(window))
+            .collect();
+        for handle in shown {
+            if self.home.is_some() {
                 // SAFETY: trivially safe
-                Some(home) => home.attach(handle, appears || unsafe { IsWindowVisible(handle) }.as_bool()),
+                self.attach(handle, appears || unsafe { IsWindowVisible(handle) }.as_bool());
+            } else {
                 // SAFETY: trivially safe
-                None => drop(unsafe { ShowWindow(handle, SW_HIDE) }),
+                let _ = unsafe { ShowWindow(handle, SW_HIDE) };
+            }
+        }
+    }
+
+    /// Lays the window of the engine and its cover over their place in the main window.
+    fn attach(&mut self, handle: HWND, reveal: bool) {
+        if let Some(home) = &self.home {
+            home.attach(handle, reveal);
+            if let Some(cover) = &mut self.cover {
+                cover.lay(home, handle, home.corner());
             }
         }
     }
@@ -868,10 +901,11 @@ impl Windows {
         }
         set_title(handle, &app.label);
         if self.displays.get(&display).is_some_and(|entry| entry.embedded) {
-            match &self.home {
-                Some(home) => home.attach(handle, reveal),
+            if self.home.is_some() {
+                self.attach(handle, reveal);
+            } else {
                 // SAFETY: trivially safe
-                None => drop(unsafe { ShowWindow(handle, SW_HIDE) }),
+                let _ = unsafe { ShowWindow(handle, SW_HIDE) };
             }
             if let Some(entry) = self.displays.get_mut(&display) {
                 entry.app = Some(app);
@@ -913,6 +947,11 @@ impl Windows {
             if let Some(handle) = entry.handle {
                 // SAFETY: trivially safe
                 let _ = unsafe { ShowWindow(window(handle), SW_HIDE) };
+            }
+            if entry.embedded
+                && let Some(cover) = &self.cover
+            {
+                cover.hide();
             }
         }
     }

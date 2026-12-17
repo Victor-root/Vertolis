@@ -122,6 +122,12 @@
                                     Fill="#050607"
                                     Stroke="#1C2328"
                                     StrokeThickness="1" />
+                                <!--  The rounded corners and the camera of a real device, as the engine lays them over Android.  -->
+                                <Image
+                                    x:Name="ScreenCover"
+                                    IsHitTestVisible="False"
+                                    Stretch="Fill"
+                                    Visibility="Collapsed" />
                             </Grid>
                         </Border>
                         <Ellipse

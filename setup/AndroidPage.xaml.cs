@@ -36,7 +36,13 @@ internal sealed partial class AndroidPage : Page
     private static readonly Brush ScreenOff = new SolidColorBrush(Microsoft.UI.Colors.Black);
     /// <summary>Above the page, for the shadow of the drawn frame.</summary>
     private static readonly Vector3 Lifted = new(0, 0, 48);
+    private const string FramesFolder = "ms-appx:///Assets/Frames/";
+    /// <summary>The color of the page around the phone, as 0xRRGGBB.</summary>
+    private const int LightPage = 0xF3F3F3;
+    private const int DarkPage = 0x202020;
     private readonly Dictionary<string, BitmapImage> frames = [];
+    /// <summary>The picture over the screen, if any.</summary>
+    private string? cover;
     private readonly Brush frameColor;
 
     private readonly Dictionary<string, FormatCard> cards = [];
@@ -290,7 +296,9 @@ internal sealed partial class AndroidPage : Page
             ["window"] = Host,
             ["screen"] = Within(Display, null, scale),
             ["visible"] = Within(Scroller, null, scale),
+            ["cover"] = cover is null ? null : Path.Combine(AppContext.BaseDirectory, "Assets", "Frames", cover),
             ["radius"] = (int)Math.Round(Display.CornerRadius.TopLeft * scale),
+            ["around"] = ActualTheme == ElementTheme.Dark ? DarkPage : LightPage,
             ["camera"] = Camera.Visibility == Visibility.Visible ? Within(Camera, Display, scale) : null,
         };
     }
@@ -374,7 +382,8 @@ internal sealed partial class AndroidPage : Page
             ShowOfficial(official, atOnce);
             return;
         }
-        FrameImage.Visibility = Visibility.Collapsed;
+        FrameImage.Visibility = ScreenCover.Visibility = Visibility.Collapsed;
+        cover = null;
         Device.HorizontalAlignment = HorizontalAlignment.Center;
         Device.VerticalAlignment = VerticalAlignment.Center;
         Device.Margin = new Thickness(0);
@@ -410,21 +419,22 @@ internal sealed partial class AndroidPage : Page
         ResizeScreen(width, height, atOnce);
     }
 
-    /// <summary>The screen of Android takes its place in the picture of the device.</summary>
+    /// <summary>
+    /// The screen of Android takes its place in the picture of the device, and another picture lies over
+    /// it for its rounded corners and its camera, as in Android Studio.
+    /// </summary>
     private void ShowOfficial(OfficialFrame official, bool atOnce)
     {
         var largestWidth = Math.Max(SmallSide, Preview.ActualWidth - 2 * PreviewMargin);
         var largestHeight = Math.Max(SmallestHeight, Scroller.ActualHeight - Columns.Padding.Top - Columns.Padding.Bottom - 2 * PreviewMargin);
         var scale = Math.Min(largestWidth / official.Size.Width, largestHeight / official.Size.Height);
-        if (!frames.TryGetValue(official.Picture, out var picture))
-        {
-            picture = new BitmapImage(new Uri("ms-appx:///Assets/Frames/" + official.Picture));
-            frames.Add(official.Picture, picture);
-        }
-        FrameImage.Source = picture;
+        FrameImage.Source = Picture(official.Picture);
         (FrameImage.Width, FrameImage.Height) = (official.Size.Width * scale, official.Size.Height * scale);
         FrameImage.Visibility = Visibility.Visible;
-        // The picture draws the frame, its keys and the camera of tablets.
+        cover = official.Cover(hasCamera);
+        ScreenCover.Source = cover is null ? null : Picture(cover);
+        ScreenCover.Visibility = cover is null ? Visibility.Collapsed : Visibility.Visible;
+        // The pictures draw the frame, its keys and the camera.
         Device.HorizontalAlignment = HorizontalAlignment.Left;
         Device.VerticalAlignment = VerticalAlignment.Top;
         Device.Margin = new Thickness(official.Screen.X * scale, official.Screen.Y * scale, 0, 0);
@@ -432,18 +442,22 @@ internal sealed partial class AndroidPage : Page
         Device.BorderThickness = new Thickness(0);
         Device.Background = null;
         Device.Translation = default;
-        PowerKey.Visibility = VolumeKey.Visibility = BezelCamera.Visibility = Visibility.Collapsed;
+        PowerKey.Visibility = VolumeKey.Visibility = BezelCamera.Visibility = Camera.Visibility = Visibility.Collapsed;
         var radius = official.Radius * scale;
         Device.CornerRadius = Display.CornerRadius = WallpaperFrame.CornerRadius = new CornerRadius(radius);
         var (width, height) = (official.Screen.Width * scale, official.Screen.Height * scale);
         Clock.Visibility = height < SmallSide - 40 ? Visibility.Collapsed : Visibility.Visible;
-        if (official.Camera is { } camera)
-        {
-            (Camera.Width, Camera.Height) = (camera.Width * scale, camera.Height * scale);
-            Camera.Margin = new Thickness(0, camera.Y * scale, 0, 0);
-        }
-        Camera.Visibility = hasCamera && official.Camera is not null ? Visibility.Visible : Visibility.Collapsed;
         ResizeScreen(width, height, atOnce);
+    }
+
+    private BitmapImage Picture(string name)
+    {
+        if (!frames.TryGetValue(name, out var picture))
+        {
+            picture = new BitmapImage(new Uri(FramesFolder + name));
+            frames.Add(name, picture);
+        }
+        return picture;
     }
 
     private void ResizeScreen(double width, double height, bool atOnce)

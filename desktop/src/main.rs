@@ -9,6 +9,7 @@ mod app;
 mod background;
 mod client;
 mod clipboard;
+mod cover;
 mod desktop;
 mod disk;
 mod engine;

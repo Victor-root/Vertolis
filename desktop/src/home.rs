@@ -4,6 +4,8 @@
 //! becomes a window without a frame that the main window owns, laid over the place that the page keeps
 //! for it, and it follows the main window.
 
+use std::path::PathBuf;
+
 use serde::Deserialize;
 use serde::Serialize;
 use windows::Win32::Foundation::HWND;
@@ -11,12 +13,10 @@ use windows::Win32::Foundation::POINT;
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::Graphics::Gdi::CombineRgn;
-use windows::Win32::Graphics::Gdi::CreateEllipticRgn;
 use windows::Win32::Graphics::Gdi::CreateRectRgn;
 use windows::Win32::Graphics::Gdi::CreateRoundRectRgn;
 use windows::Win32::Graphics::Gdi::DeleteObject;
 use windows::Win32::Graphics::Gdi::RGN_AND;
-use windows::Win32::Graphics::Gdi::RGN_DIFF;
 use windows::Win32::Graphics::Gdi::SetWindowRgn;
 use windows::Win32::UI::Accessibility::HWINEVENTHOOK;
 use windows::Win32::UI::Accessibility::SetWinEventHook;
@@ -25,7 +25,7 @@ use windows::Win32::UI::Accessibility::WINEVENTPROC;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// In pixels, from the top left corner of the inside of the main window.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct Rectangle {
     pub x: i32,
     pub y: i32,
@@ -33,21 +33,25 @@ pub struct Rectangle {
     pub height: i32,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Home {
     /// The main window, as a number.
     pub window: isize,
     pub screen: Rectangle,
     /// The part of the page that can be seen, which may hide a part of the screen.
     pub visible: Rectangle,
+    /// A picture laid over the whole screen, which draws its corners and its camera, see `cover`.
+    pub cover: Option<PathBuf>,
     /// Of the corners of the screen, in pixels.
     pub radius: i32,
-    /// Where the page draws the camera, through a hole in the screen, from the corner of the screen.
+    /// The color of the page around the corners, as 0xRRGGBB, without a picture.
+    pub around: u32,
+    /// Where the camera is, from the corner of the screen, without a picture.
     pub camera: Option<Rectangle>,
 }
 
 impl Home {
-    fn host(&self) -> HWND {
+    pub fn host(&self) -> HWND {
         HWND(self.window as *mut _)
     }
 
@@ -55,6 +59,29 @@ impl Home {
     pub fn exists(&self) -> bool {
         // SAFETY: trivially safe
         unsafe { IsWindow(Some(self.host())) }.as_bool()
+    }
+
+    /// Where the main window is on the screen.
+    pub fn corner(&self) -> POINT {
+        let mut corner = POINT::default();
+        // SAFETY: `corner` outlives the call, which fails without harm if the window is gone.
+        let _ = unsafe { ClientToScreen(self.host(), &mut corner) };
+        corner
+    }
+
+    /// The part of the screen that the page shows, from its corner.
+    pub fn visible_part(&self) -> Rectangle {
+        let (screen, visible) = (self.screen, self.visible);
+        let left = visible.x.max(screen.x);
+        let top = visible.y.max(screen.y);
+        let right = (visible.x + visible.width).min(screen.x + screen.width);
+        let bottom = (visible.y + visible.height).min(screen.y + screen.height);
+        Rectangle {
+            x: left - screen.x,
+            y: top - screen.y,
+            width: (right - left).max(0),
+            height: (bottom - top).max(0),
+        }
     }
 
     /// Lays the window of the engine over its place. It appears only if asked, and it disappears when
@@ -72,8 +99,7 @@ impl Home {
             }
             // The owner keeps it above itself, hides it with itself, and gives it no taskbar button.
             SetWindowLongPtrW(handle, GWLP_HWNDPARENT, self.window);
-            let mut corner = POINT::default();
-            let _ = ClientToScreen(self.host(), &mut corner);
+            let corner = self.corner();
             let shown = if reveal { SWP_SHOWWINDOW } else { SWP_HIDEWINDOW };
             // Right above the main window, which may have come after it. Windows only reorders them when
             // the main window comes to the front.
@@ -91,27 +117,13 @@ impl Home {
                 height,
                 SWP_NOACTIVATE | SWP_FRAMECHANGED | shown | order,
             );
-            let diameter = 2 * self.radius;
+            // A pixel further than the corners, which the cover smooths.
+            let diameter = 2 * (self.radius - 1).max(0);
             let region = CreateRoundRectRgn(0, 0, width + 1, height + 1, diameter, diameter);
-            let visible = self.visible;
-            let seen = CreateRectRgn(
-                visible.x - x,
-                visible.y - y,
-                visible.x - x + visible.width,
-                visible.y - y + visible.height,
-            );
+            let part = self.visible_part();
+            let seen = CreateRectRgn(part.x, part.y, part.x + part.width, part.y + part.height);
             CombineRgn(Some(region), Some(region), Some(seen), RGN_AND);
             let _ = DeleteObject(seen.into());
-            if let Some(camera) = self.camera {
-                let hole = CreateEllipticRgn(
-                    camera.x,
-                    camera.y,
-                    camera.x + camera.width,
-                    camera.y + camera.height,
-                );
-                CombineRgn(Some(region), Some(region), Some(hole), RGN_DIFF);
-                let _ = DeleteObject(hole.into());
-            }
             SetWindowRgn(handle, Some(region), true);
         }
     }

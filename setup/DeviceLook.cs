@@ -33,18 +33,23 @@ internal sealed record DeviceLook(
 }
 
 /// <summary>A device as Android Studio draws it, see Assets/Frames/NOTICE.txt. In pixels of its picture.</summary>
-/// <param name="Picture">Transparent where the screen is.</param>
-/// <param name="Camera">Where the camera shows through the screen, none if it is in the frame.</param>
-internal sealed record OfficialFrame(string Picture, Size Size, Rect Screen, double Radius, Rect? Camera)
+/// <param name="Name">Of its pictures: the device, black where the screen is, and what lies over the screen.</param>
+/// <param name="Radius">Of the corners of the screen, under the picture that lies over it.</param>
+/// <param name="HasCover">Whether a picture lies over the screen, for its rounded corners.</param>
+/// <param name="HasCamera">Whether the camera shows through the screen, in a second picture.</param>
+internal sealed record OfficialFrame(string Name, Size Size, Rect Screen, double Radius, bool HasCover, bool HasCamera)
 {
-    public static readonly OfficialFrame Phone = new(
-        "phone.png", new Size(1205, 2535), new Rect(59, 55, 1080, 2424), 87, new Rect(500, 50, 78, 78));
+    public static readonly OfficialFrame Phone = new("phone", new Size(1205, 2535), new Rect(59, 55, 1080, 2424), 87, true, true);
 
     public static readonly OfficialFrame LargePhone = new(
-        "large_phone.png", new Size(1472, 3111), new Rect(60, 55, 1344, 2992), 108, new Rect(627, 59, 90, 90));
+        "large_phone", new Size(1472, 3111), new Rect(60, 55, 1344, 2992), 108, true, true);
 
-    public static readonly OfficialFrame Tablet = new(
-        "tablet.png", new Size(2798, 1837), new Rect(119, 117, 2560, 1600), 30, null);
+    public static readonly OfficialFrame Tablet = new("tablet", new Size(2798, 1837), new Rect(119, 117, 2560, 1600), 0, true, false);
 
-    public static readonly OfficialFrame Tv = new("tv.png", new Size(1955, 1177), new Rect(19, 16, 1920, 1080), 0, null);
+    public static readonly OfficialFrame Tv = new("tv", new Size(1955, 1177), new Rect(19, 16, 1920, 1080), 0, false, false);
+
+    public string Picture => Name + ".png";
+
+    /// <summary>None if nothing lies over the screen.</summary>
+    public string? Cover(bool withCamera) => HasCover ? Name + (withCamera && HasCamera ? "_screen_camera.png" : "_screen.png") : null;
 }
