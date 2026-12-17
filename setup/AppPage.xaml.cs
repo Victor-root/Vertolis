@@ -33,10 +33,9 @@ internal sealed partial class AppPage : Page
         NoDetails.Text = Texts.Get("NoDetails");
         DisplayTitle.Text = Texts.Get("Display");
         PermissionsTitle.Text = Texts.Get("AppPermissions");
-        ManageTitle.Text = Texts.Get("Manage");
-        ForceStop.Content = Texts.Get("ForceStop");
-        ClearCache.Content = Texts.Get("ClearCache");
-        ClearData.Content = Texts.Get("ClearData");
+        ForceStopText.Text = Texts.Get("ForceStop");
+        ClearCacheText.Text = Texts.Get("ClearCache");
+        ClearDataText.Text = Texts.Get("ClearData");
 
         windowSize = new ChoiceList(
             [
@@ -58,6 +57,9 @@ internal sealed partial class AppPage : Page
             Grid.SetRow(Actions, isNarrow ? 1 : 0);
             Grid.SetColumn(Actions, isNarrow ? 0 : 2);
             Grid.SetColumnSpan(Actions, isNarrow ? 3 : 1);
+            Grid.SetRow(Management, isNarrow ? 2 : 1);
+            Grid.SetColumn(Management, isNarrow ? 0 : 1);
+            Grid.SetColumnSpan(Management, isNarrow ? 3 : 2);
         };
     }
 

@@ -375,9 +375,6 @@
   <data name="Permission_SYSTEM_ALERT_WINDOW" xml:space="preserve">
     <value>Show over other apps</value>
   </data>
-  <data name="Manage" xml:space="preserve">
-    <value>Management</value>
-  </data>
   <data name="ForceStop" xml:space="preserve">
     <value>Force stop</value>
   </data>
