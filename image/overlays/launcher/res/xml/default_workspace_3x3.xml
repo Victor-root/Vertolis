@@ -1,0 +1,21 @@
+<!-- The icons at the bottom of the home screen. -->
+<favorites xmlns:launcher="http://schemas.android.com/apk/res-auto/com.android.launcher3">
+    <favorite
+        launcher:container="-101"
+        launcher:screen="0"
+        launcher:uri="#Intent;action=android.intent.action.MAIN;category=android.intent.category.APP_FILES;end"
+        launcher:x="0"
+        launcher:y="0" />
+    <favorite
+        launcher:container="-101"
+        launcher:screen="1"
+        launcher:uri="#Intent;action=android.intent.action.MAIN;category=android.intent.category.APP_GALLERY;end"
+        launcher:x="1"
+        launcher:y="0" />
+    <favorite
+        launcher:container="-101"
+        launcher:screen="2"
+        launcher:uri="#Intent;action=android.settings.SETTINGS;end"
+        launcher:x="2"
+        launcher:y="0" />
+</favorites>

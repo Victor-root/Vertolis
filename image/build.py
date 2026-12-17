@@ -62,15 +62,34 @@ REMOVED_FROM_VENDOR = (
     "etc/vintf/manifest/android.hardware.sensors-multihal.xml",
     "etc/permissions/android.hardware.sensor.*.xml",
 )
-# The agent takes its place as home screen, an empty one that the desktop never shows.
-REMOVED_FROM_SYSTEM_EXT = ("priv-app/Launcher3QuickStep",)
-# The agent is the only input method, so that no virtual keyboard can ever appear.
-REMOVED_FROM_PRODUCT = ("app/LatinIME",)
+REMOVED_FROM_SYSTEM_EXT = ("priv-app/ThreadNetworkDemoApp",)
+REMOVED_FROM_PRODUCT = (
+    # The agent is the only input method, so that no virtual keyboard can ever appear.
+    "app/LatinIME",
+    # The agent opens links in the browser of the desktop.
+    "app/Browser2",
+    # Nothing to search with, and no telephone.
+    "app/QuickSearchBox",
+    "app/messaging",
+    "priv-app/Dialer",
+)
 
 # Google's image announces ARM apps without the translator that they need.
 UNSUPPORTED_PROCESSOR = ",arm64-v8a"
 
-AGENT_APK = HERE.parent / "agent/build/outputs/apk/release/agent-release-unsigned.apk"
+OVERLAYS = ("framework", "launcher", "settings", "systemui")
+# This one is turned off while the desktop shows the whole phone. It has a partition of its own, as these
+# settings replace the ones that the overlays of a partition have by themselves.
+SWITCHED_OVERLAY = "bare"
+SWITCHED_OVERLAY_SETTINGS = f"""\
+<config>
+    <overlay package="org.vertolis.overlay.{SWITCHED_OVERLAY}" mutable="true" enabled="true" />
+</config>
+"""
+
+AGENT = HERE.parent / "agent"
+AGENT_APK = AGENT / "build/outputs/apk/release/agent-release-unsigned.apk"
+SERVER_APK = AGENT / "server/build/outputs/apk/release/server-release-unsigned.apk"
 # Apps signed with the platform key may open the vsock connection to the desktop program.
 AGENT_POLICY = (
     "(allow platform_app self (vsock_socket (create connect read write getattr getopt setopt shutdown)))"
@@ -79,6 +98,8 @@ AGENT_POLICY = (
 # Android looks for a layout named after the keyboard of the engine before the generic one.
 GENERIC_KEYS = "system/usr/keylayout/Generic.kl"
 ENGINE_KEYS = "usr/keylayout/Crosvm_Virtio_Keyboard_0.kl"
+
+WALLPAPER = "media/wallpaper.webp"
 
 GPU_DRIVER = ("lib64/hw/vulkan.ranchu.so", "lib64/libzstd.so")
 # Every app loads the driver in its own process, SELinux allows that for this label only.
@@ -316,6 +337,14 @@ def remove(tree, patterns):
             shutil.rmtree(path) if path.is_dir() else path.unlink()
 
 
+def add_files(tree, files):
+    for name, source in files.items():
+        (tree / name).parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+        shutil.copyfile(source, tree / name)
+        os.chown(tree / name, 0, 0)
+        os.chmod(tree / name, 0o644)
+
+
 def customize(partitions, gpu_driver, build_tools, work):
     system, system_ext, product, vendor, odm = (
         unpack(partitions, name, work) for name in ("system", "system_ext", "product", "vendor", "odm")
@@ -324,22 +353,29 @@ def customize(partitions, gpu_driver, build_tools, work):
     remove(system_ext, REMOVED_FROM_SYSTEM_EXT)
     remove(product, REMOVED_FROM_PRODUCT)
     framework = system / "system/framework/framework-res.apk"
-    agent = sign(build_tools, AGENT_APK, work / "VertolisAgent.apk")
+    overlay_settings = work / "overlays.xml"
+    overlay_settings.write_text(SWITCHED_OVERLAY_SETTINGS)
+    added_to_odm = {
+        "overlay/config/config.xml": overlay_settings,
+        f"overlay/Vertolis-{SWITCHED_OVERLAY}.apk": build_overlay(build_tools, framework, SWITCHED_OVERLAY, work),
+    }
     added = {
         **gpu_driver,
-        "overlay/VertolisFramework.apk": build_overlay(build_tools, framework, "framework", work),
-        "overlay/VertolisSettings.apk": build_overlay(build_tools, framework, "settings", work),
-        "overlay/VertolisSystemUi.apk": build_overlay(build_tools, framework, "systemui", work),
-        "app/VertolisAgent/VertolisAgent.apk": agent,
+        **{
+            f"overlay/Vertolis-{name}.apk": build_overlay(build_tools, framework, name, work)
+            for name in OVERLAYS
+        },
+        "app/VertolisAgent/VertolisAgent.apk": sign(build_tools, AGENT_APK, work / "VertolisAgent.apk"),
+        "app/VertolisServer/VertolisServer.apk": sign(build_tools, SERVER_APK, work / "VertolisServer.apk"),
         ENGINE_KEYS: write_keys(system / GENERIC_KEYS, work / "keyboard.kl"),
     }
-    for name, source in added.items():
-        (vendor / name).parent.mkdir(mode=0o755, parents=True, exist_ok=True)
-        shutil.copyfile(source, vendor / name)
-        os.chown(vendor / name, 0, 0)
-        os.chmod(vendor / name, 0o644)
+    add_files(vendor, added)
+    add_files(odm, added_to_odm)
+    add_files(product, {WALLPAPER: HERE / "wallpaper.webp"})
+    with open(product / "etc/build.prop", "a") as properties:
+        properties.write(f"ro.config.wallpaper=/product/{WALLPAPER}\n")
     refuse_arm_apps(vendor / "build.prop", odm / "etc/build.prop")
-    mark_as_new_build(vendor / "build.prop", added)
+    mark_as_new_build(vendor / "build.prop", added | added_to_odm)
     with open(vendor / "build.prop", "a") as properties:
         # Keeps the network card under the name that Android's Ethernet service looks for.
         properties.write("ro.vendor.disable_rename_eth0=1\n")

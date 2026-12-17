@@ -3,14 +3,8 @@
     <bool name="config_localDisplaysMirrorContent">false</bool>
     <bool name="config_disableLockscreenByDefault">true</bool>
 
-    <!--
-        The desktop already has a taskbar, a clock and window buttons. The status bar keeps one empty
-        pixel, because the window handle takes its height (see the overlay of the system UI).
-    -->
-    <bool name="config_showNavigationBar">false</bool>
-    <dimen name="status_bar_height_default">1px</dimen>
-    <dimen name="status_bar_height_portrait">1px</dimen>
-    <dimen name="status_bar_height_landscape">1px</dimen>
+    <!-- Only the whole phone shows it, see the bare overlay. -->
+    <bool name="config_showNavigationBar">true</bool>
 
     <!-- Rounded squares, the closest shape to the icons of Windows apps. -->
     <string name="config_icon_mask" translatable="false">M22,0 L78,0 A22,22 0 0 1 100,22 L100,78 A22,22 0 0 1 78,100 L22,100 A22,22 0 0 1 0,78 L0,22 A22,22 0 0 1 22,0 Z</string>
