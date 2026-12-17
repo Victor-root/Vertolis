@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Victor-root <65600486+Victor-root@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 02:10:56 +0100
-Subject: [PATCH 02/13] net: fix the Windows queue start check
+Subject: [PATCH 02/14] net: fix the Windows queue start check
 
 ---
  devices/device_virtio_net/src/vhost_user/sys/windows.rs | 2 +-

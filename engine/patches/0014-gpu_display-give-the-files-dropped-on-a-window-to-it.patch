@@ -1,0 +1,112 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Victor-root <65600486+Victor-root@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 03:56:34 +0100
+Subject: [PATCH 14/14] gpu_display: give the files dropped on a window to its
+ owner
+
+---
+ .../src/gpu_display_win/window_manager.rs     | 50 +++++++++++++++++++
+ 1 file changed, 50 insertions(+)
+
+diff --git a/gpu_display/src/gpu_display_win/window_manager.rs b/gpu_display/src/gpu_display_win/window_manager.rs
+index 99a5da4..c3271b1 100644
+--- a/gpu_display/src/gpu_display_win/window_manager.rs
++++ b/gpu_display/src/gpu_display_win/window_manager.rs
+@@ -2,6 +2,7 @@
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
++use std::ptr::null_mut;
+ use std::rc::Rc;
+ 
+ use anyhow::Context;
+@@ -13,12 +14,17 @@ use euclid::Rect;
+ use euclid::Size2D;
+ use winapi::shared::minwindef::LOWORD;
+ use winapi::shared::minwindef::LPARAM;
++use winapi::shared::minwindef::TRUE;
+ use winapi::shared::minwindef::UINT;
+ use winapi::shared::minwindef::WPARAM;
+ use winapi::shared::windef::HWND;
+ use winapi::shared::windef::RECT;
+ use winapi::shared::windowsx::GET_X_LPARAM;
+ use winapi::shared::windowsx::GET_Y_LPARAM;
++use winapi::um::shellapi::DragAcceptFiles;
++use winapi::um::shellapi::DragFinish;
++use winapi::um::shellapi::DragQueryFileW;
++use winapi::um::shellapi::HDROP;
+ use winapi::um::winuser::*;
+ 
+ use super::math_util::Size;
+@@ -58,6 +64,11 @@ const WM_OWNER_CHARACTER: UINT = WM_APP + 6;
+ /// The user starts or stops moving or resizing the window, `l_param` is 1 or 0.
+ const WM_OWNER_RESIZING: UINT = WM_APP + 7;
+ 
++/// Marks the `WM_COPYDATA` that holds the names of the files that the user dropped on a window, one
++/// on each line.
++const OWNER_FILES_DROPPED: usize = 1;
++const OWNER_TIMEOUT_MS: UINT = 2000;
++
+ /// Sent by the owner to the window of a scanout: the part of the guest display to show, as its
+ /// place and its size, in 16 bit numbers from the lowest of `l_param`. The window then keeps the
+ /// proportions of this part, and the place of the mouse is relative to it. With an empty part, the
+@@ -97,6 +108,8 @@ impl AppWindowManager {
+         window.flush_window_style_change()?;
+         // SAFETY: the owner only uses the handle to send messages while this process runs.
+         let handle = unsafe { window.handle() };
++        // SAFETY: trivially safe
++        unsafe { DragAcceptFiles(handle, TRUE) };
+         self.notify_owner(window, WM_OWNER_WINDOW_READY, handle as LPARAM);
+         Ok(())
+     }
+@@ -142,6 +155,7 @@ impl AppWindowManager {
+                     error!("Failed to follow the new monitor scale: {:?}", e);
+                 }
+             }
++            WM_DROPFILES => self.give_files_to_owner(packet.w_param as HDROP),
+             WM_CHAR if (packet.l_param >> 16) & 0xff == 0 => {
+                 self.notify_owner(window, WM_OWNER_CHARACTER, packet.w_param as LPARAM)
+             }
+@@ -245,6 +259,42 @@ impl AppWindowManager {
+         self.post_to_owner(message, source, packed as LPARAM);
+     }
+ 
++    fn give_files_to_owner(&self, drop: HDROP) {
++        // SAFETY: Windows passes a valid handle with `WM_DROPFILES`, which is released at the end.
++        // The buffers outlive the calls that they are passed to, with their real size.
++        unsafe {
++            let count = DragQueryFileW(drop, u32::MAX, null_mut(), 0);
++            let names: Vec<Vec<u16>> = (0..count)
++                .map(|index| {
++                    let length = DragQueryFileW(drop, index, null_mut(), 0) + 1;
++                    let mut name = vec![0; length as usize];
++                    DragQueryFileW(drop, index, name.as_mut_ptr(), length);
++                    name.pop();
++                    name
++                })
++                .collect();
++            DragFinish(drop);
++            let mut names = names.join(&u16::from(b'\n'));
++            let data = COPYDATASTRUCT {
++                dwData: OWNER_FILES_DROPPED,
++                cbData: std::mem::size_of_val(names.as_slice()) as u32,
++                lpData: names.as_mut_ptr().cast(),
++            };
++            if SendMessageTimeoutW(
++                self.owner as HWND,
++                WM_COPYDATA,
++                0,
++                &raw const data as LPARAM,
++                SMTO_ABORTIFHUNG,
++                OWNER_TIMEOUT_MS,
++                null_mut(),
++            ) == 0
++            {
++                error!("The window owner did not take the files");
++            }
++        }
++    }
++
+     fn notify_owner(&self, window: &GuiWindow, message: UINT, l_param: LPARAM) {
+         self.post_to_owner(message, window.scanout_id() as usize, l_param);
+     }
