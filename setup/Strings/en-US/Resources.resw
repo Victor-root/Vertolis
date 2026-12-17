@@ -606,4 +606,7 @@
   <data name="ShowInFolder" xml:space="preserve">
     <value>Show in folder</value>
   </data>
+  <data name="Button_turn" xml:space="preserve">
+    <value>Rotate</value>
+  </data>
 </root>

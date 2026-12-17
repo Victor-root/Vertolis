@@ -35,6 +35,7 @@ use crate::desktop::Pointer;
 use crate::desktop::Presentation;
 use crate::desktop::Waiting;
 use crate::format::Format;
+use crate::format::Shape;
 use crate::format::WindowSize;
 use crate::format::fit;
 use crate::home::Home;
@@ -88,6 +89,8 @@ pub struct Session {
     /// Signals each change of the app in front.
     changed: watch::Sender<()>,
     phone_format: Cell<Format>,
+    /// Whether the user turned the phone sideways.
+    phone_turned: Cell<bool>,
     window_size: Cell<WindowSize>,
     adb: RefCell<Option<Adb>>,
     notifications: RefCell<Notifications>,
@@ -114,8 +117,8 @@ struct Display {
     is_following: bool,
     steps: Vec<Duration>,
     is_held: bool,
-    /// The format of the phone that it shows, instead of a single app.
-    phone: Option<Format>,
+    /// The shape of the phone that it shows, instead of a single app.
+    phone: Option<Shape>,
     /// Whether the phone shows in the main window of Vertolis, which then has its buttons.
     at_home: bool,
     /// Whether Android draws the navigation buttons of the phone that it shows.
@@ -144,6 +147,7 @@ impl Session {
             keys: Cell::default(),
             changed: watch::Sender::default(),
             phone_format: Cell::new(settings.phone_format),
+            phone_turned: Cell::default(),
             window_size: Cell::new(settings.window_size),
             adb: RefCell::default(),
             notifications: RefCell::new(notifications),
@@ -185,6 +189,7 @@ impl Session {
             "stopping": self.phase.get() == Phase::Stopping,
             "phone": self.has_phone(),
             "home": self.read(MAIN_DISPLAY, |known| known.at_home),
+            "turned": self.phone_shape().turned,
             "front": front,
             "recording": self.recording.get().filter(|_| is_running).map(|since| since.elapsed().as_secs()),
             "apps": self.library.lock().await.overview(),
@@ -299,7 +304,7 @@ impl Session {
     /// Shows the window of an app that Android must start for, if the app is known.
     pub async fn wait_for(&self, package: &str) -> Option<Waiting> {
         let mut app = self.library.lock().await.presentation(package)?;
-        app.format = self.window_format(package).await;
+        app.format = self.window_format(package).await.map(Shape::from);
         Some(self.desktop.wait(app))
     }
 
@@ -314,8 +319,28 @@ impl Session {
             label: "Android".into(),
             icon: paths::own_icon().unwrap_or_default(),
             portrait: true,
-            format: Some(self.phone_format.get()),
+            format: Some(self.phone_shape()),
         }
+    }
+
+    /// A TV does not turn.
+    fn phone_shape(&self) -> Shape {
+        let format = self.phone_format.get();
+        Shape {
+            format,
+            turned: self.phone_turned.get() && format != Format::Tv,
+        }
+    }
+
+    /// Turns the phone sideways, or back, and returns whether it is sideways.
+    pub async fn turn_phone(&self) -> Result<bool> {
+        let turned = !self.phone_turned.get();
+        self.phone_turned.set(turned);
+        if self.has_phone() {
+            self.open_phone(self.read(MAIN_DISPLAY, |known| known.at_home))
+                .await?;
+        }
+        Ok(turned)
     }
 
     async fn window_format(&self, package: &str) -> Option<Format> {
@@ -369,11 +394,11 @@ impl Session {
     /// the front. It shows the home screen if it was closed.
     pub async fn open_phone(&self, at_home: bool) -> Result<()> {
         let _change = self.phone_changes.lock().await;
-        let format = self.phone_format.get();
+        let shape = self.phone_shape();
         let at_home = at_home && self.has_home.get();
         self.desktop.embed(MAIN_DISPLAY, at_home);
         self.change(MAIN_DISPLAY, |known| known.at_home = at_home);
-        if self.read(MAIN_DISPLAY, |known| known.phone == Some(format)) {
+        if self.read(MAIN_DISPLAY, |known| known.phone == Some(shape)) {
             // Its buttons may go to the main window or come back.
             if let Some(window) = self.desktop.show(MAIN_DISPLAY, self.phone()).await {
                 self.lay_phone_out(&self.agent()?, MAIN_DISPLAY, window).await?;
@@ -384,7 +409,7 @@ impl Session {
         let started = Instant::now();
         let was_open = self.has_phone();
         self.change(MAIN_DISPLAY, |known| {
-            known.phone = Some(format);
+            known.phone = Some(shape);
             // Its size changes on the way, only the last one matters.
             known.is_held = true;
         });
@@ -450,10 +475,10 @@ impl Session {
     /// Gives the phone the largest screen of its format that fits in the window, and returns whether
     /// it can be shown. In the main window, its place must first take the shape of the format.
     async fn lay_phone_out(&self, agent: &Agent, display: u32, window: Area) -> Result<bool> {
-        let Some(format) = self.read(display, |known| known.phone) else {
+        let Some(shape) = self.read(display, |known| known.phone) else {
             return Ok(true);
         };
-        let shape = format.size();
+        let shape = shape.size();
         let size = (window.width as i32, window.height as i32);
         let at_home = self.read(display, |known| known.at_home);
         if at_home && !same_proportions(shape, size) {
@@ -567,7 +592,7 @@ impl Session {
         let presentation = Presentation {
             // The window keeps the icon that it has if this one cannot be used.
             icon: app.save_icon(&self.icons).unwrap_or_default(),
-            format: self.window_format(&app.package).await,
+            format: self.window_format(&app.package).await.map(Shape::from),
             package: app.package,
             label: app.label,
             portrait: app.portrait,

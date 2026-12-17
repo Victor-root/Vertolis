@@ -62,7 +62,7 @@ use crate::clipboard;
 use crate::clipboard::Copied;
 use crate::cover;
 use crate::cover::Cover;
-use crate::format::Format;
+use crate::format::Shape;
 use crate::format::fit;
 use crate::home;
 use crate::home::Follower;
@@ -219,7 +219,7 @@ pub struct Presentation {
     pub icon: PathBuf,
     pub portrait: bool,
     /// The size to open at. Without one, it is the last one that the window had.
-    pub format: Option<Format>,
+    pub format: Option<Shape>,
 }
 
 impl Presentation {

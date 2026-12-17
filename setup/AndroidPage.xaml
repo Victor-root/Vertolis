@@ -208,6 +208,17 @@
                                 </AppBarButton>
                                 <AppBarSeparator />
                                 <AppBarButton
+                                    x:Name="Turn"
+                                    Width="40"
+                                    Height="40"
+                                    Click="OnTurn"
+                                    LabelPosition="Collapsed"
+                                    Tag="turn">
+                                    <AppBarButton.Icon>
+                                        <FontIcon Glyph="&#xE7AD;" />
+                                    </AppBarButton.Icon>
+                                </AppBarButton>
+                                <AppBarButton
                                     x:Name="Screenshot"
                                     Width="40"
                                     Height="40"

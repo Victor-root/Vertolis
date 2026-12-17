@@ -19,7 +19,7 @@ internal sealed partial class MainWindow : Window
     private readonly SettingsPage settings;
     private readonly DispatcherTimer refresh = new() { Interval = RefreshPause };
     private readonly Dictionary<string, AppItem> items = [];
-    private Overview overview = new("", false, false, false, false, false, null, null, []);
+    private Overview overview = new("", false, false, false, false, false, false, null, null, []);
     private bool isReading;
 
     public MainWindow()

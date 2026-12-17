@@ -95,6 +95,8 @@ pub enum Request {
     StartRecording,
     /// Answered by the path of the video.
     StopRecording,
+    /// Turns the phone sideways, or back. Answered by whether it is sideways.
+    TurnPhone,
 }
 
 /// The buttons of a phone, which the main window draws under it instead of Android.

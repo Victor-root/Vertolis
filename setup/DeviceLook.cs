@@ -50,6 +50,14 @@ internal sealed record OfficialFrame(string Name, Size Size, Rect Screen, double
 
     public string Picture => Name + ".png";
 
+    /// <summary>Turned to the left, as the pictures whose names end with "_turned".</summary>
+    public OfficialFrame Turned() => this with
+    {
+        Name = Name + "_turned",
+        Size = new Size(Size.Height, Size.Width),
+        Screen = new Rect(Screen.Y, Size.Width - Screen.X - Screen.Width, Screen.Height, Screen.Width),
+    };
+
     /// <summary>None if nothing lies over the screen.</summary>
     public string? Cover(bool withCamera) => HasCover ? Name + (withCamera && HasCamera ? "_screen_camera.png" : "_screen.png") : null;
 }

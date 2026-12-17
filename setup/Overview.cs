@@ -10,6 +10,7 @@ internal sealed record Overview(
     bool IsStopping,
     bool IsPhoneOpen,
     bool IsPhoneHere,
+    bool IsPhoneTurned,
     string? Front,
     TimeSpan? Recording,
     IReadOnlyList<InstalledApp> Apps)
@@ -25,6 +26,7 @@ internal sealed record Overview(
             (bool)answer["stopping"]!,
             (bool)answer["phone"]!,
             (bool?)answer["home"] ?? false,
+            (bool?)answer["turned"] ?? false,
             (string?)answer["front"],
             (long?)answer["recording"] is { } seconds ? TimeSpan.FromSeconds(seconds) : null,
             [.. answer["apps"]!.AsArray().Select(app => InstalledApp.From(app!))]);

@@ -53,6 +53,7 @@ internal sealed partial class AndroidPage : Page
     /// <summary>The picture over the screen, if any.</summary>
     private string? cover;
     private bool isRecording;
+    private bool isTurned;
     private readonly Brush frameColor;
 
     private readonly Dictionary<string, FormatCard> cards = [];
@@ -172,11 +173,13 @@ internal sealed partial class AndroidPage : Page
         var isChanging = overview.IsStarting || overview.IsStopping;
         var isBusy = isAsking || isChanging;
         Open.IsEnabled = OpenInWindow.IsEnabled = Stop.IsEnabled = Restart.IsEnabled = ShowHere.IsEnabled = !isBusy;
+        var canTurn = format is { } name && Format.All.First(choice => choice.Name == name).CanTurn;
         foreach (var button in ControlButtons.Children.OfType<AppBarButton>())
         {
-            button.IsEnabled = isHere && !isChanging;
+            button.IsEnabled = isHere && !isChanging && (button != Turn || canTurn);
         }
         ShowRecording(overview.Recording);
+        ShowTurned(overview.IsPhoneTurned);
         Open.Content = Texts.Get(overview.IsRunning ? "ShowHere" : "OpenAndroid");
         Activity.IsActive = isChanging;
         Activity.Visibility = isChanging ? Visibility.Visible : Visibility.Collapsed;
@@ -399,10 +402,15 @@ internal sealed partial class AndroidPage : Page
             return;
         }
         var look = DeviceLook.Of(choice.Name);
+        var turned = isTurned && choice.CanTurn;
         if (hasFrame && look.Official is { } official)
         {
-            ShowOfficial(official, atOnce);
+            ShowOfficial(turned ? official.Turned() : official, atOnce);
             return;
+        }
+        if (turned)
+        {
+            choice = choice.Turned();
         }
         FrameImage.Visibility = ScreenCover.Visibility = Visibility.Collapsed;
         cover = null;
@@ -429,13 +437,14 @@ internal sealed partial class AndroidPage : Page
         var camera = look.Camera * side;
         (Camera.Width, Camera.Height) = (camera, camera);
         Camera.Margin = new Thickness(0, look.CameraTop * side, 0, 0);
-        Camera.Visibility = hasCamera && look.Camera > 0 ? Visibility.Visible : Visibility.Collapsed;
+        // The drawing has its camera and its keys only upright.
+        Camera.Visibility = hasCamera && look.Camera > 0 && !turned ? Visibility.Visible : Visibility.Collapsed;
         var bezelCamera = Math.Min(BezelCameraSize, bezel * 0.45);
         (BezelCamera.Width, BezelCamera.Height) = (bezelCamera, bezelCamera);
         BezelCamera.Margin = new Thickness(0, (bezel - bezelCamera) / 2 + RimThickness, 0, 0);
-        BezelCamera.Visibility = hasCamera && hasFrame && look.HasBezelCamera ? Visibility.Visible : Visibility.Collapsed;
-        PlaceKey(PowerKey, hasFrame && look.HasKeys, height + 2 * bezel, PowerKeyPlace, PowerKeyLength);
-        PlaceKey(VolumeKey, hasFrame && look.HasKeys, height + 2 * bezel, VolumeKeyPlace, VolumeKeyLength);
+        BezelCamera.Visibility = hasCamera && hasFrame && look.HasBezelCamera && !turned ? Visibility.Visible : Visibility.Collapsed;
+        PlaceKey(PowerKey, hasFrame && look.HasKeys && !turned, height + 2 * bezel, PowerKeyPlace, PowerKeyLength);
+        PlaceKey(VolumeKey, hasFrame && look.HasKeys && !turned, height + 2 * bezel, VolumeKeyPlace, VolumeKeyLength);
 
         ResizeScreen(width, height, atOnce);
     }
@@ -553,6 +562,29 @@ internal sealed partial class AndroidPage : Page
     private void OnStop(object sender, RoutedEventArgs e) => Ask(new JsonObject { ["type"] = "stop" });
 
     private void OnRestart(object sender, RoutedEventArgs e) => Ask(new JsonObject { ["type"] = "restart" });
+
+    private async void OnTurn(object sender, RoutedEventArgs e)
+    {
+        Turn.IsEnabled = false;
+        try
+        {
+            ShowTurned((bool)(await BackgroundProgram.AskAsync(new JsonObject { ["type"] = "turn_phone" }))!);
+        }
+        catch (Exception failure)
+        {
+            ShowFailure(failure);
+        }
+        Turn.IsEnabled = true;
+    }
+
+    private void ShowTurned(bool turned)
+    {
+        if (turned != isTurned)
+        {
+            isTurned = turned;
+            FitPhone();
+        }
+    }
 
     private async void OnScreenshot(object sender, RoutedEventArgs e)
     {

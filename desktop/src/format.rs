@@ -31,6 +31,33 @@ impl Format {
     }
 }
 
+/// A format, maybe turned sideways like a phone in the hand.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shape {
+    pub format: Format,
+    pub turned: bool,
+}
+
+impl From<Format> for Shape {
+    fn from(format: Format) -> Self {
+        Self {
+            format,
+            turned: false,
+        }
+    }
+}
+
+impl Shape {
+    /// Like `Format::size`.
+    pub fn size(self) -> (i32, i32) {
+        let (width, height) = self.format.size();
+        match self.turned {
+            true => (height, width),
+            false => (width, height),
+        }
+    }
+}
+
 /// What the user chose for the windows of the apps.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]

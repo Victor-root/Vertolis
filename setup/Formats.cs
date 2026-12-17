@@ -19,6 +19,12 @@ internal sealed record Format(string Name, int Width, int Height)
 
     public string Title => Texts.Get("Format_" + Name);
 
+    /// <summary>A TV does not turn, as the background program knows too.</summary>
+    public bool CanTurn => Name != "tv";
+
+    /// <summary>Sideways, like a phone that the user turns.</summary>
+    public Format Turned() => this with { Width = Height, Height = Width };
+
     public string Screen => Texts.Get("Screen_" + Name);
 
     /// <summary>The sizes that a window can open at, for a choice.</summary>

@@ -6,4 +6,4 @@ Licensed under the Apache License, Version 2.0, in LICENSE.txt next to this file
 
 They were converted from WebP to PNG. The screens of the devices are filled with black where Android
 draws. The pictures that lie over the screens are the masks of the devices, without the camera in the
-copies whose names do not end with "_camera".
+copies whose names do not end with "_camera". Those whose names have "_turned" are turned to the left.
