@@ -13,7 +13,9 @@
 
     <!-- The phone on the desktop has rounded corners, which would cut the clock and the icons. -->
     <dimen name="status_bar_padding_start">16dp</dimen>
-    <dimen name="status_bar_padding_end">16dp</dimen>
+    <!-- The icons on the right already keep room of their own. -->
+    <dimen name="status_bar_padding_end">0dp</dimen>
+    <dimen name="status_bar_icons_padding_end">0dp</dimen>
 
     <!-- Copying says nothing on a desktop. -->
     <bool name="config_showClipboardConfirmation">false</bool>
