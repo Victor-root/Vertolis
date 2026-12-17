@@ -21,6 +21,10 @@ class RequestHandler(
     private val manager = AppManager(context)
     private val adb = Adb(context)
 
+    init {
+        preferences.useFullVolume()
+    }
+
     fun takesTime(request: JSONObject) = request.getString("type") in SLOW_REQUESTS
 
     fun handle(request: JSONObject): Any =

@@ -9,6 +9,7 @@ import android.hardware.input.InputManager
 import android.hardware.input.InputManagerGlobal
 import android.hardware.input.KeyboardLayout
 import android.icu.util.TimeZone
+import android.media.AudioManager
 import android.os.LocaleList
 import android.provider.Settings
 import android.view.InputDevice
@@ -23,6 +24,12 @@ class Preferences(private val context: Context) {
         val name = ComponentName(context, KeyboardService::class.java).flattenToShortString()
         Settings.Secure.putString(context.contentResolver, Settings.Secure.ENABLED_INPUT_METHODS, name)
         Settings.Secure.putString(context.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD, name)
+    }
+
+    /** Like any program, Android plays at full level and the volume is the one of the desktop. */
+    fun useFullVolume() {
+        val audio = context.getSystemService(AudioManager::class.java)
+        for (stream in STREAMS) audio.setStreamVolume(stream, audio.getStreamMaxVolume(stream), 0)
     }
 
     fun useTheme(dark: Boolean) {
@@ -60,6 +67,13 @@ class Preferences(private val context: Context) {
     }
 
     private companion object {
+        val STREAMS = listOf(
+            AudioManager.STREAM_MUSIC,
+            AudioManager.STREAM_NOTIFICATION,
+            AudioManager.STREAM_ALARM,
+            AudioManager.STREAM_SYSTEM,
+        )
+
         // These methods are not in the public SDK.
         val LAYOUTS = InputManager::class.java.getMethod("getKeyboardLayouts")
         val IDENTIFIER = InputDevice::class.java.getMethod("getIdentifier")

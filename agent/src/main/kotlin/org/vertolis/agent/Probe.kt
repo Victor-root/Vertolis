@@ -1,5 +1,7 @@
 package org.vertolis.agent
 
+import android.content.Context
+import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
 import java.io.File
@@ -7,7 +9,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /** Measures what the user feels: how smoothly the app in front moves, and how soon it reacts. */
-class Probe(private val windows: DesktopWindows) {
+class Probe(private val context: Context, private val windows: DesktopWindows) {
 
     private val executor = Executors.newSingleThreadScheduledExecutor()
     private val drawing = mutableMapOf<String, DrawingTimes>()
@@ -52,7 +54,8 @@ class Probe(private val windows: DesktopWindows) {
         if (images.size < 2) return
         val gaps = images.zipWithNext { a, b -> b - a }.sorted()
         Journal.detail(Journal.Tag.FRAMES) {
-            "$app showed ${images.size} images, gap between two: usual ${milliseconds(gaps[gaps.size / 2])} ms, " +
+            // Android remembers only so many.
+            "$app, last ${images.size} images shown, gap between two: usual ${milliseconds(gaps[gaps.size / 2])} ms, " +
                 "longest ${milliseconds(gaps.last())} ms"
         }
     }
@@ -71,7 +74,9 @@ class Probe(private val windows: DesktopWindows) {
             "Android has ${memory["MemAvailable"]} MB free of ${memory["MemTotal"]}, " +
                 "${memory["SwapFree"]} MB of swap free of ${memory["SwapTotal"]}"
         }
-        val busy = SystemReport.lines("cpuinfo").map(String::trim).filter { it.contains("% ") }.take(BUSIEST)
+        val processor = context.contentResolver.call(SYSTEM_PROVIDER, "processor", null, Bundle.EMPTY)
+        val busy = processor?.getString("state").orEmpty().lines().map(String::trim)
+            .filter { it.contains("% ") && !it.startsWith("0%") }.take(BUSIEST)
         if (busy.isNotEmpty()) Journal.detail(Journal.Tag.PERFORMANCE) { "in Android: " + busy.joinToString("; ") }
     }
 

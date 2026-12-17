@@ -6,18 +6,24 @@ import android.database.Cursor
 import android.hardware.display.DisplayManagerInternal
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import android.system.Os
+import com.android.internal.os.ProcessCpuTracker
 import com.android.server.LocalServices
 import java.io.File
 
 /** Does for the agent what Android keeps for its own process. */
 class SystemProvider : ContentProvider() {
 
+    /** Counts from one question to the next. */
+    private val processor by lazy { ProcessCpuTracker(false).apply { init() } }
+
     override fun onCreate() = true
 
     override fun call(method: String, argument: String?, extras: Bundle?): Bundle {
         requireNotNull(extras)
         when (method) {
+            "processor" -> return describeProcessor()
             "place_display" -> placeDisplay(
                 extras.getInt("display"),
                 extras.getBoolean("scaled"),
@@ -42,6 +48,12 @@ class SystemProvider : ContentProvider() {
         require('\n' !in key) { "there can be only one key" }
         ADB_KEYS.writeText(key + "\n")
         Os.chmod(ADB_KEYS.path, ADB_KEYS_MODE)
+    }
+
+    @Synchronized
+    private fun describeProcessor(): Bundle {
+        processor.update()
+        return Bundle().apply { putString("state", processor.printCurrentState(SystemClock.uptimeMillis())) }
     }
 
     override fun query(uri: Uri, columns: Array<String>?, where: String?, values: Array<String>?, order: String?): Cursor? =

@@ -12,7 +12,7 @@ class AgentApplication : Application() {
         val counter = FrameCounter(this)
         windows.taskListener = counter::follow
         windows.start()
-        Probe(windows).start()
+        Probe(this, windows).start()
         thread(name = "host-connection") {
             val users = getSystemService(UserManager::class.java)
             while (!users.isUserUnlocked) Thread.sleep(UNLOCK_POLL_MS)
