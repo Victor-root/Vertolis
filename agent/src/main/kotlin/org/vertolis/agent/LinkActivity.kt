@@ -7,11 +7,13 @@ import android.os.Bundle
 class LinkActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        intent.dataString?.let { listener?.invoke(it) }
+        intent.dataString?.takeIf { it.length <= LONGEST }?.let { listener?.invoke(it) }
         finish()
     }
 
     companion object {
+        private const val LONGEST = 8192
+
         @Volatile
         var listener: ((String) -> Unit)? = null
     }

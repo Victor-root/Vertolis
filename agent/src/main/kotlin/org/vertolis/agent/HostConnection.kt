@@ -88,6 +88,11 @@ class HostConnection(
 
     private fun send(output: OutputStream, message: JSONObject) {
         val body = message.toString().toByteArray(Charsets.UTF_8)
+        if (body.size > MAX_MESSAGE) {
+            // The desktop would end the connection.
+            Log.w(TAG, "a message of ${body.size} bytes is too long")
+            return
+        }
         val frame = ByteBuffer.allocate(Int.SIZE_BYTES + body.size).order(ByteOrder.LITTLE_ENDIAN)
         synchronized(output) { output.write(frame.putInt(body.size).put(body).array()) }
     }

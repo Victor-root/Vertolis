@@ -139,8 +139,8 @@ class DesktopWindows(private val context: Context) {
     fun showPhone(display: Int, width: Int, height: Int, density: Int) = await { done ->
         val screen = requireNotNull(displays.getDisplay(display)) { "display $display is gone" }.mode
         if (phone != display) {
-            phone = display
             useSystemBars(true)
+            phone = display
             areas[display]?.let { area ->
                 organizer.applyTransaction(
                     WindowContainerTransaction().setBounds(area, Rect()).setSmallestScreenWidthDp(area, 0),
