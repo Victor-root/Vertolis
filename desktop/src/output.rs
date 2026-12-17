@@ -119,7 +119,7 @@ fn sort_engine_line(line: &str) -> (&'static str, Level, &str) {
         }
         // `[vk_decoder.cpp(896)] message` comes from the graphics library.
         if header.contains(".cpp(") {
-            return ("graphics", Level::Info, line);
+            return ("graphics", Level::Debug, line);
         }
     }
     ("engine", Level::Info, line)

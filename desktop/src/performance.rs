@@ -33,7 +33,7 @@ use windows::Win32::System::Performance::PdhCollectQueryData;
 use windows::Win32::System::Performance::PdhGetFormattedCounterArrayW;
 use windows::Win32::System::Performance::PdhOpenQueryW;
 use windows::Win32::System::ProcessStatus::K32GetProcessMemoryInfo;
-use windows::Win32::System::ProcessStatus::PROCESS_MEMORY_COUNTERS;
+use windows::Win32::System::ProcessStatus::PROCESS_MEMORY_COUNTERS_EX2;
 use windows::Win32::System::Threading::GetThreadDescription;
 use windows::Win32::System::Threading::GetThreadTimes;
 use windows::Win32::System::Threading::OpenProcess;
@@ -123,7 +123,7 @@ impl Sampler {
             .iter()
             .map(|(name, share)| format!("{name} {share:.2}"))
             .collect();
-        let memory: u64 = processes.iter().filter_map(|process| memory(*process)).sum();
+        let memory = total_memory(&processes);
         let graphics = self
             .graphics
             .as_ref()
@@ -220,54 +220,63 @@ fn seconds(time: FILETIME) -> f64 {
     ticks as f64 / 1e7
 }
 
-fn memory(process: u32) -> Option<u64> {
-    let mut counters = PROCESS_MEMORY_COUNTERS::default();
+/// The memory of Android belongs to several processes at once, and is counted only where most of it is.
+fn total_memory(processes: &[u32]) -> u64 {
+    let used: Vec<_> = processes.iter().filter_map(|process| memory(*process)).collect();
+    let own: u64 = used.iter().map(|(own, _)| own).sum();
+    let shared = used.iter().map(|(_, shared)| *shared).max().unwrap_or_default();
+    own + shared
+}
+
+/// What only this process uses, and what others may use as well, in bytes.
+fn memory(process: u32) -> Option<(u64, u64)> {
+    let mut counters = PROCESS_MEMORY_COUNTERS_EX2::default();
     let size = size_of_val(&counters) as u32;
     // SAFETY: the structure has the size that is passed and outlives the call.
     unsafe {
         let process = Handle(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process).ok()?);
-        K32GetProcessMemoryInfo(process.0, &mut counters, size)
+        K32GetProcessMemoryInfo(process.0, (&raw mut counters).cast(), size)
             .ok()
             .ok()?;
     }
-    Some(counters.WorkingSetSize as u64)
+    let own = counters.PrivateWorkingSetSize;
+    Some((own as u64, counters.WorkingSetSize.saturating_sub(own) as u64))
 }
 
 /// The counters that the task manager also shows.
 struct Graphics {
     query: PDH_HQUERY,
     engines: PDH_HCOUNTER,
-    memory: PDH_HCOUNTER,
+    /// On the card itself, then in the memory of the computer, which is all that an integrated chip has.
+    memory: [PDH_HCOUNTER; 2],
 }
 
 impl Graphics {
     fn new() -> Option<Self> {
         let mut query = PDH_HQUERY::default();
-        let (mut engines, mut memory) = (PDH_HCOUNTER::default(), PDH_HCOUNTER::default());
         // SAFETY: every value outlives the call that fills it.
         unsafe {
             if PdhOpenQueryW(PCWSTR::null(), 0, &mut query) != 0 {
                 return None;
             }
-            let graphics = |engines, memory| Self {
+            let mut counters = [PDH_HCOUNTER::default(); 3];
+            let names = [
+                w!(r"\GPU Engine(*)\Utilization Percentage"),
+                w!(r"\GPU Process Memory(*)\Dedicated Usage"),
+                w!(r"\GPU Process Memory(*)\Shared Usage"),
+            ];
+            let mut is_missing = false;
+            for (name, counter) in names.into_iter().zip(&mut counters) {
+                is_missing |= PdhAddEnglishCounterW(query, name, 0, counter) != 0;
+            }
+            let [engines, dedicated, shared] = counters;
+            let graphics = Self {
                 query,
                 engines,
-                memory,
+                memory: [dedicated, shared],
             };
-            let added = PdhAddEnglishCounterW(
-                query,
-                w!(r"\GPU Engine(*)\Utilization Percentage"),
-                0,
-                &mut engines,
-            ) | PdhAddEnglishCounterW(
-                query,
-                w!(r"\GPU Process Memory(*)\Dedicated Usage"),
-                0,
-                &mut memory,
-            );
-            let graphics = graphics(engines, memory);
             // The first values only serve as a start for the next ones.
-            (added == 0 && PdhCollectQueryData(query) == 0).then_some(graphics)
+            (!is_missing && PdhCollectQueryData(query) == 0).then_some(graphics)
         }
     }
 
@@ -290,18 +299,20 @@ impl Graphics {
             .filter(|(_, value)| **value >= 0.5)
             .map(|(kind, value)| format!("{kind} {value:.0}%"))
             .collect();
-        let memory: f64 = values(self.memory)
-            .into_iter()
-            .filter_map(of_engine)
-            .fold(0.0, |total, (_, value)| total + value);
+        let [dedicated, shared] = self.memory.map(|counter| {
+            let total = values(counter)
+                .into_iter()
+                .filter_map(of_engine)
+                .fold(0.0, |total, (_, value)| total + value);
+            total / f64::from(1 << 20)
+        });
         format!(
-            "graphics=({}) graphics_memory={:.0}MB",
+            "graphics=({}) graphics_memory={dedicated:.0}MB, {shared:.0}MB shared with the processor",
             if uses.is_empty() {
                 "idle".into()
             } else {
                 uses.join(", ")
-            },
-            memory / f64::from(1 << 20)
+            }
         )
     }
 }

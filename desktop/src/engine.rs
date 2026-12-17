@@ -33,7 +33,7 @@ const LOG_LEVEL: &str = "warn";
 const KERNEL_PARAMETERS: &str = "audit=1 panic=-1 8250.nr_uarts=1 binder.impl=rust cma=0 \
     firmware_class.path=/first_stage_ramdisk/system/etc/firmware/ loop.max_part=7 init=/init bootconfig";
 const GPU: &str = "backend=gfxstream,context-types=gfxstream-vulkan:gfxstream-composer,egl=false,gles=false,\
-    glx=false,surfaceless=false,vulkan=true,wsi=vk";
+    glx=false,surfaceless=false,vulkan=true,wsi=vk,audio-device-mode=one-global";
 /// Read by the window manager added to the engine.
 const WINDOW_OWNER: &str = "VERTOLIS_WINDOW_OWNER";
 /// Makes the network card of the engine pass on what devices and apps say to find each other.
