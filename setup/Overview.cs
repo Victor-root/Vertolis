@@ -4,6 +4,7 @@ namespace Vertolis.Setup;
 
 /// <summary>What the background program knows, without starting Android for it.</summary>
 internal sealed record Overview(
+    string Version,
     bool IsRunning,
     bool IsStarting,
     bool IsPhoneOpen,
@@ -15,6 +16,7 @@ internal sealed record Overview(
         var answer = await BackgroundProgram.AskAsync(new JsonObject { ["type"] = "overview" })
             ?? throw new InvalidDataException("empty answer");
         return new Overview(
+            (string)answer["version"]!,
             (bool)answer["running"]!,
             (bool)answer["starting"]!,
             (bool)answer["phone"]!,

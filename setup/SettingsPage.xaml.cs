@@ -65,6 +65,8 @@ internal sealed partial class SettingsPage : Page
         }
     }
 
+    public void ShowVersion(string version) => Version.Text = "Vertolis " + version;
+
     private static string Minutes(JsonNode? minutes) => Texts.Get("Minutes", (int)minutes!);
 
     private static string Gigabytes(JsonNode? mib) => Texts.Get("Gigabytes", (int)mib! / MibPerGigabyte);

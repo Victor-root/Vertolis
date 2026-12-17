@@ -19,7 +19,7 @@ internal sealed partial class MainWindow : Window
     private readonly SettingsPage settings;
     private readonly DispatcherTimer refresh = new() { Interval = RefreshPause };
     private readonly Dictionary<string, AppItem> items = [];
-    private Overview overview = new(false, false, false, null, []);
+    private Overview overview = new("", false, false, false, null, []);
     private bool isReading;
 
     public MainWindow()
@@ -66,6 +66,7 @@ internal sealed partial class MainWindow : Window
             overview = await Overview.ReadAsync();
             await ShowAppsAsync();
             await android.ShowAsync(overview);
+            settings.ShowVersion(overview.Version);
             if (Shown is { } app)
             {
                 appPage.Show(app, overview);

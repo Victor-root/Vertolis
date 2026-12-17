@@ -50,7 +50,7 @@ pub async fn run() -> Result<()> {
     let path = user.settings.clone();
     let settings = Settings::load(&path).unwrap_or_default();
     journal::start(&user.journal, settings.detailed_journal);
-    log::info!("Vertolis {} starts", env!("CARGO_PKG_VERSION"));
+    log::info!("Vertolis {} starts", env!("VERTOLIS_VERSION"));
     for line in hardware::describe().lines() {
         journal::remember("computer", Level::Info, line);
     }

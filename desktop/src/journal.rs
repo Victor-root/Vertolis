@@ -182,7 +182,7 @@ pub fn view(wanted: &Wanted) -> serde_json::Value {
 /// The same lines as text to paste, after what is worth knowing about this computer.
 pub fn text(wanted: &Wanted, computer: &str) -> String {
     let lines = journal().select(wanted);
-    let mut text = format!("vertolis {}\n{computer}\n", env!("CARGO_PKG_VERSION"));
+    let mut text = format!("vertolis {}\n{computer}\n", env!("VERTOLIS_VERSION"));
     let filter = wanted.tags.join(", ");
     let _ = writeln!(
         text,

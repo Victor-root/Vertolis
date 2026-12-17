@@ -129,6 +129,7 @@ impl Session {
             (state.agent.is_some(), front)
         };
         json!({
+            "version": env!("VERTOLIS_VERSION"),
             "running": is_running,
             "phone": self.has_phone(),
             "front": front,

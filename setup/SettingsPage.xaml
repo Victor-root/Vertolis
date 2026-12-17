@@ -12,6 +12,11 @@
                 IsClosable="False"
                 Severity="Error" />
             <StackPanel x:Name="Rows" />
+            <TextBlock
+                x:Name="Version"
+                Margin="0,24,0,0"
+                IsTextSelectionEnabled="True"
+                Style="{StaticResource HintStyle}" />
         </StackPanel>
     </ScrollViewer>
 </Page>
