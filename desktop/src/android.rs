@@ -79,8 +79,10 @@ impl Android {
                 self.started().await?;
                 // Closing the window while it waits gives the app up.
                 if waiting.as_ref().is_none_or(|waiting| waiting.is_open()) {
-                    if place == Place::Phone {
-                        self.session.open_phone().await?;
+                    // The engine shows one window at a time, the one that the user asks for.
+                    match place {
+                        Place::Phone => self.session.open_phone().await?,
+                        Place::Window => self.session.close_phone().await?,
                     }
                     self.session.launch(&package).await?;
                 }

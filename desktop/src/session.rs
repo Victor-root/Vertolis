@@ -374,7 +374,7 @@ impl Session {
     }
 
     /// Opens the window of an app, then the app, which so has the right size from the start.
-    /// Apps that start while the phone is open are part of it.
+    /// While the phone is open, the app opens in it instead.
     pub async fn launch(&self, package: &str) -> Result<()> {
         let agent = self.agent()?;
         if self.has_phone() {
