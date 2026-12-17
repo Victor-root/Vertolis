@@ -1,0 +1,377 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Victor-root <65600486+Victor-root@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 21:17:24 +0100
+Subject: [PATCH] vulkan: draw the display in a frame of the sub-window that
+ may be cut
+
+gfxstream_backend_set_display_frame() says where the frames go in the
+sub-window, in its pixels. The frame may extend beyond the sub-window,
+which then shows only what falls inside it, or leave black margins.
+A window that shows a part of a large display then needs a sub-window
+and a swapchain only as large as itself.
+---
+ .../include/gfxstream/host/global_state.h     |  3 +
+ host/frame_buffer.cpp                         | 22 +++++++
+ host/frame_buffer.h                           |  4 ++
+ .../virtio-gpu-gfxstream-renderer-unstable.h  |  7 +++
+ host/virtio_gpu_frontend.cpp                  |  7 +++
+ host/virtio_gpu_frontend.h                    |  2 +
+ host/virtio_gpu_gfxstream_renderer.cpp        |  5 ++
+ host/vulkan/compositor_vk.cpp                 | 19 ++++--
+ host/vulkan/display_vk.cpp                    | 63 +++++++++++++++----
+ host/vulkan/display_vk.h                      |  3 +
+ host/vulkan/post_worker_vk.cpp                |  1 +
+ 11 files changed, 119 insertions(+), 17 deletions(-)
+
+diff --git a/host/common/include/gfxstream/host/global_state.h b/host/common/include/gfxstream/host/global_state.h
+index 12ca136..28b1c72 100644
+--- a/host/common/include/gfxstream/host/global_state.h
++++ b/host/common/include/gfxstream/host/global_state.h
+@@ -19,6 +19,7 @@
+ 
+ #include "gfxstream/CancelableFuture.h"
+ #include "gfxstream/host/color_buffer_interface.h"
++#include "gfxstream/host/hwc2.h"
+ #include "gfxstream/host/process_resources.h"
+ #include "gfxstream/synchronization/Lock.h"
+ 
+@@ -54,6 +55,8 @@ class GlobalState {
+     virtual float getPx() const = 0;
+     virtual float getPy() const = 0;
+     virtual int getZrot() const = 0;
++    // Where the frames go in the sub-window, empty to fill it.
++    virtual hwc_rect_t getDisplayFrame() const { return {}; }
+ 
+     virtual bool bindContext(uint32_t p_context, uint32_t p_drawSurface,
+                              uint32_t p_readSurface) = 0;
+diff --git a/host/frame_buffer.cpp b/host/frame_buffer.cpp
+index c56d1ec..995c09f 100644
+--- a/host/frame_buffer.cpp
++++ b/host/frame_buffer.cpp
+@@ -497,6 +497,23 @@ class FrameBuffer::Impl : public gfxstream::base::EventNotificationSupport<Frame
+         }
+     }
+ 
++    void setDisplayFrame(const hwc_rect_t& frame) {
++        {
++            std::lock_guard<std::mutex> lock(m_displayFrameMutex);
++            if (frame.left == m_displayFrame.left && frame.top == m_displayFrame.top &&
++                frame.right == m_displayFrame.right && frame.bottom == m_displayFrame.bottom) {
++                return;
++            }
++            m_displayFrame = frame;
++        }
++        repost();
++    }
++
++    hwc_rect_t getDisplayFrame() const override {
++        std::lock_guard<std::mutex> lock(m_displayFrameMutex);
++        return m_displayFrame;
++    }
++
+     void lockContextStructureRead() {
+         if (m_emulationGl) {
+             m_emulationGl->lockContextStructureRead();
+@@ -939,6 +956,9 @@ class FrameBuffer::Impl : public gfxstream::base::EventNotificationSupport<Frame
+     float m_zRot = 0;
+     float m_px = 0;
+     float m_py = 0;
++    // Written by the window that shows the frames, read by the post worker.
++    mutable std::mutex m_displayFrameMutex;
++    hwc_rect_t m_displayFrame = {};
+ 
+     // Async readback
+     enum class ReadbackCmd {
+@@ -5357,6 +5377,8 @@ void FrameBuffer::setDisplayTranslation(float px, float py) {
+     mImpl->setDisplayTranslation(px, py);
+ }
+ 
++void FrameBuffer::setDisplayFrame(const hwc_rect_t& frame) { mImpl->setDisplayFrame(frame); }
++
+ void FrameBuffer::lockContextStructureRead() { mImpl->lockContextStructureRead(); }
+ 
+ void FrameBuffer::unlockContextStructureRead() { mImpl->unlockContextStructureRead(); }
+diff --git a/host/frame_buffer.h b/host/frame_buffer.h
+index b845f07..82eb059 100644
+--- a/host/frame_buffer.h
++++ b/host/frame_buffer.h
+@@ -40,6 +40,7 @@
+ #include "gfxstream/host/gfxstream_format.h"
+ #include "gfxstream/host/gl_enums.h"
+ #include "gfxstream/host/handle.h"
++#include "gfxstream/host/hwc2.h"
+ #include "gfxstream/host/post_commands.h"
+ #include "gfxstream/host/process_resources.h"
+ #include "gfxstream/host/vk_enums.h"
+@@ -309,6 +310,9 @@ class FrameBuffer : public gfxstream::base::EventNotificationSupport<FrameBuffer
+     // interpolate between these states.
+     void setDisplayTranslation(float px, float py);
+ 
++    // Where the frames go in the sub-window, see gfxstream_backend_set_display_frame().
++    void setDisplayFrame(const hwc_rect_t& frame);
++
+     void lockContextStructureRead();
+     void unlockContextStructureRead();
+ 
+diff --git a/host/include/gfxstream/virtio-gpu-gfxstream-renderer-unstable.h b/host/include/gfxstream/virtio-gpu-gfxstream-renderer-unstable.h
+index 06ffedc..7e66b5f 100644
+--- a/host/include/gfxstream/virtio-gpu-gfxstream-renderer-unstable.h
++++ b/host/include/gfxstream/virtio-gpu-gfxstream-renderer-unstable.h
+@@ -59,6 +59,13 @@ VG_EXPORT void gfxstream_backend_setup_window(void* native_window_handle, int32_
+                                               int32_t window_height, int32_t fb_width,
+                                               int32_t fb_height);
+ 
++// Where the Vulkan display draws the frames in the window set up above, in its pixels from its top
++// left corner. The frame may extend beyond the window, which then shows only what falls inside it,
++// so the window and its swapchain never need to be larger than what is seen. Outside the frame, the
++// window is black. An empty frame fills the window.
++VG_EXPORT void gfxstream_backend_set_display_frame(int32_t x, int32_t y, int32_t width,
++                                                   int32_t height);
++
+ VG_EXPORT void gfxstream_backend_set_screen_mask(int width, int height, const uint8_t* rgbaData);
+ 
+ VG_EXPORT void gfxstream_backend_set_screen_background(int width, int height,
+diff --git a/host/virtio_gpu_frontend.cpp b/host/virtio_gpu_frontend.cpp
+index 9dd5f9f..100f3db 100644
+--- a/host/virtio_gpu_frontend.cpp
++++ b/host/virtio_gpu_frontend.cpp
+@@ -1015,6 +1015,13 @@ void VirtioGpuFrontend::setupWindow(void* nativeWindowHandle, int32_t windowX, i
+     }
+ }
+ 
++void VirtioGpuFrontend::setDisplayFrame(int32_t x, int32_t y, int32_t width, int32_t height) {
++    if (auto* fb = FrameBuffer::getFB()) {
++        fb->setDisplayFrame(
++            hwc_rect_t{.left = x, .top = y, .right = x + width, .bottom = y + height});
++    }
++}
++
+ void VirtioGpuFrontend::setScreenMask(int width, int height, const uint8_t* rgbaData) {
+     if (!mRenderer) {
+         GFXSTREAM_ERROR("Failed to set screen mask: renderer not available.");
+diff --git a/host/virtio_gpu_frontend.h b/host/virtio_gpu_frontend.h
+index bd99c3f..994db60 100644
+--- a/host/virtio_gpu_frontend.h
++++ b/host/virtio_gpu_frontend.h
+@@ -112,6 +112,8 @@ class VirtioGpuFrontend {
+                      int32_t windowWidth, int32_t windowHeight, int32_t framebufferWidth,
+                      int32_t framebufferHeight);
+ 
++    void setDisplayFrame(int32_t x, int32_t y, int32_t width, int32_t height);
++
+     void setScreenMask(int width, int height, const uint8_t* rgbaData);
+     void setScreenBackground(int width, int height, const uint8_t* rgbaData);
+ 
+diff --git a/host/virtio_gpu_gfxstream_renderer.cpp b/host/virtio_gpu_gfxstream_renderer.cpp
+index fc6ddf2..1348614 100644
+--- a/host/virtio_gpu_gfxstream_renderer.cpp
++++ b/host/virtio_gpu_gfxstream_renderer.cpp
+@@ -915,6 +915,11 @@ VG_EXPORT void gfxstream_backend_setup_window(void* native_window_handle, int32_
+                                window_height, fb_width, fb_height);
+ }
+ 
++VG_EXPORT void gfxstream_backend_set_display_frame(int32_t x, int32_t y, int32_t width,
++                                                   int32_t height) {
++    sFrontend()->setDisplayFrame(x, y, width, height);
++}
++
+ VG_EXPORT void stream_renderer_teardown() {
+     GFXSTREAM_INFO("Gfxstream shutting down.");
+     sFrontend()->teardown();
+diff --git a/host/vulkan/compositor_vk.cpp b/host/vulkan/compositor_vk.cpp
+index 5eacac9..ec82cb4 100644
+--- a/host/vulkan/compositor_vk.cpp
++++ b/host/vulkan/compositor_vk.cpp
+@@ -17,6 +17,7 @@
+ #include <string.h>
+ #include <vulkan/vk_enum_string_helper.h>
+ 
++#include <algorithm>
+ #include <cinttypes>
+ #include <glm/gtc/matrix_transform.hpp>
+ #include <optional>
+@@ -1972,16 +1973,26 @@ void CompositorVk::drawImage(const ImageDrawParams& params, VkImageView imageVie
+         viewportHeight = hwc_rect_get_height(&params.displayFrame);
+     }
+ 
++    // The viewport may extend beyond the target, the scissor may not.
++    const int32_t scissorLeft = std::max(viewportX, 0);
++    const int32_t scissorTop = std::max(viewportY, 0);
++    const int32_t scissorRight = std::min(viewportX + static_cast<int32_t>(viewportWidth),
++                                          static_cast<int32_t>(params.targetWidth));
++    const int32_t scissorBottom = std::min(viewportY + static_cast<int32_t>(viewportHeight),
++                                           static_cast<int32_t>(params.targetHeight));
++    if (scissorRight <= scissorLeft || scissorBottom <= scissorTop) {
++        return;
++    }
+     const VkRect2D scissor = {
+         .offset =
+             {
+-                .x = viewportX,
+-                .y = viewportY,
++                .x = scissorLeft,
++                .y = scissorTop,
+             },
+         .extent =
+             {
+-                .width = viewportWidth,
+-                .height = viewportHeight,
++                .width = static_cast<uint32_t>(scissorRight - scissorLeft),
++                .height = static_cast<uint32_t>(scissorBottom - scissorTop),
+             },
+     };
+     const VkViewport viewport = {
+diff --git a/host/vulkan/display_vk.cpp b/host/vulkan/display_vk.cpp
+index ce268af..74b5b89 100644
+--- a/host/vulkan/display_vk.cpp
++++ b/host/vulkan/display_vk.cpp
+@@ -17,6 +17,7 @@
+ #include <vulkan/vk_enum_string_helper.h>
+ 
+ #include <algorithm>
++#include <cmath>
+ #include <glm/glm.hpp>
+ #include <glm/gtc/matrix_transform.hpp>
+ #include <glm/gtc/type_ptr.hpp>
+@@ -56,6 +57,25 @@ bool shouldRecreateSwapchain(VkResult result) {
+     }
+ }
+ 
++bool isEmpty(const hwc_rect_t& rect) {
++    return hwc_rect_get_width(&rect) <= 0 || hwc_rect_get_height(&rect) <= 0;
++}
++
++hwc_rect_t intersection(const hwc_rect_t& first, const hwc_rect_t& second) {
++    return {
++        .left = std::max(first.left, second.left),
++        .top = std::max(first.top, second.top),
++        .right = std::min(first.right, second.right),
++        .bottom = std::min(first.bottom, second.bottom),
++    };
++}
++
++// Where a position of `destination` falls in an image of `size` pixels stretched over it.
++int32_t toSource(int32_t position, int32_t start, int32_t length, uint32_t size) {
++    return static_cast<int32_t>(
++        std::lround(static_cast<double>(position - start) * size / static_cast<double>(length)));
++}
++
+ }  // namespace
+ 
+ DisplayVk::DisplayVk(const VulkanDispatch& vk, VkPhysicalDevice vkPhysicalDevice, VkDevice vkDevice,
+@@ -526,6 +546,17 @@ DisplayVk::PostResult DisplayVk::postImpl(const Post& postCmd) {
+     // surface resized. The blit must not try to write outside of the extent of the
+     // existing swapchain images.
+     const VkExtent2D swapchainImageExtent = m_swapChainStateVk->getImageExtent();
++    const hwc_rect_t wholeImage = {
++        .left = 0,
++        .top = 0,
++        .right = static_cast<int>(swapchainImageExtent.width),
++        .bottom = static_cast<int>(swapchainImageExtent.height),
++    };
++    const hwc_rect_t destination = isEmpty(postCmd.destination) ? wholeImage : postCmd.destination;
++    const hwc_rect_t visible = intersection(destination, wholeImage);
++    const bool fillsImage = visible.left == 0 && visible.top == 0 &&
++                            visible.right == wholeImage.right &&
++                            visible.bottom == wholeImage.bottom;
+ 
+     CompositorVkBase::ImmediateModeResources* imResources =
+         m_compositorVk ? m_compositorVk->acquireImmediateModeResources() : nullptr;
+@@ -549,8 +580,9 @@ DisplayVk::PostResult DisplayVk::postImpl(const Post& postCmd) {
+     // Only clear if we are NOT rendering the background skin (e.g. multi-display mode or no skin)
+     // If we are rendering the skin, we rely on it to cover the frame (and avoid black corners in
+     // gaps).
++    // A destination that does not cover the whole image leaves black margins.
+     const bool clearSwapchainImage =
+-        !useBlit && (!renderBackground || (postCmd.layers.size() > 1));
++        (!useBlit && (!renderBackground || (postCmd.layers.size() > 1))) || !fillsImage;
+     // Chain the swapchain image acquire semaphore wait stage with the first pipeline
+     // barrier touching the swapchain image so layout transitions synchronize properly
+     // with vkAcquireNextImageKHR (avoiding SYNC-HAZARD-WRITE-AFTER-READ).
+@@ -607,23 +639,28 @@ DisplayVk::PostResult DisplayVk::postImpl(const Post& postCmd) {
+         curSrcStageMask = VK_PIPELINE_STAGE_TRANSFER_BIT;
+         curSrcAccessMask = acquireSwapchainImageBarrier.dstAccessMask;
+ 
++        // Only the part of the source that falls inside the image is copied.
++        const VkExtent3D& sourceExtent = sourceImageInfoVk->imageCreateInfoShallow.extent;
++        const int32_t destinationWidth = hwc_rect_get_width(&destination);
++        const int32_t destinationHeight = hwc_rect_get_height(&destination);
+         const VkImageBlit region = {
+             .srcSubresource = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                                .mipLevel = 0,
+                                .baseArrayLayer = 0,
+                                .layerCount = 1},
+             .srcOffsets =
+-                {{0, 0, 0},
+-                 {static_cast<int32_t>(sourceImageInfoVk->imageCreateInfoShallow.extent.width),
+-                  static_cast<int32_t>(sourceImageInfoVk->imageCreateInfoShallow.extent.height),
++                {{toSource(visible.left, destination.left, destinationWidth, sourceExtent.width),
++                  toSource(visible.top, destination.top, destinationHeight, sourceExtent.height),
++                  0},
++                 {toSource(visible.right, destination.left, destinationWidth, sourceExtent.width),
++                  toSource(visible.bottom, destination.top, destinationHeight,
++                           sourceExtent.height),
+                   1}},
+             .dstSubresource = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                                .mipLevel = 0,
+                                .baseArrayLayer = 0,
+                                .layerCount = 1},
+-            .dstOffsets = {{0, 0, 0},
+-                           {static_cast<int32_t>(swapchainImageExtent.width),
+-                            static_cast<int32_t>(swapchainImageExtent.height), 1}},
++            .dstOffsets = {{visible.left, visible.top, 0}, {visible.right, visible.bottom, 1}},
+         };
+         VkFormat displayBufferFormat = sourceImageInfoVk->imageCreateInfoShallow.format;
+         VkImageTiling displayBufferTiling = sourceImageInfoVk->imageCreateInfoShallow.tiling;
+@@ -650,8 +687,11 @@ DisplayVk::PostResult DisplayVk::postImpl(const Post& postCmd) {
+         } else {
+             filter = VK_FILTER_LINEAR;
+         }
+-        m_vk.vkCmdBlitImage(cmdBuff, sourceImageInfoVk->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+-                            currentSwapchainImage, currentSwapchainLayout, 1, &region, filter);
++        if (!isEmpty(visible)) {
++            m_vk.vkCmdBlitImage(cmdBuff, sourceImageInfoVk->image,
++                                VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, currentSwapchainImage,
++                                currentSwapchainLayout, 1, &region, filter);
++        }
+     } else {
+         // Use immediate drawImage call to render the images
+         if (currentSwapchainLayout != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL) {
+@@ -711,10 +751,7 @@ DisplayVk::PostResult DisplayVk::postImpl(const Post& postCmd) {
+             if (hwc_rect_get_width(&layer.displayFrame) == 0 ||
+                 hwc_rect_get_height(&layer.displayFrame) == 0) {
+                 // Fallback for 0-sized frames
+-                drawParams.displayFrame.left = 0;
+-                drawParams.displayFrame.top = 0;
+-                drawParams.displayFrame.right = swapchainImageExtent.width;
+-                drawParams.displayFrame.bottom = swapchainImageExtent.height;
++                drawParams.displayFrame = destination;
+             } else {
+                 // Apply Y-Flip layout to match GL/Input expectations (Bottom-Left origin logic)
+                 int32_t flippedTop = logicalHeight - layer.displayFrame.bottom;
+diff --git a/host/vulkan/display_vk.h b/host/vulkan/display_vk.h
+index d20a34d..d902dab 100644
+--- a/host/vulkan/display_vk.h
++++ b/host/vulkan/display_vk.h
+@@ -64,6 +64,9 @@ class DisplayVk : public Display {
+         uint32_t frameHeight = 0;
+         std::vector<PostLayer> layers;
+         std::optional<std::array<float, 16>> colorTransform;
++        // Where a single layer without a display frame goes in the swapchain image, from its top
++        // left corner. It may extend beyond the image, which is black elsewhere. Empty: all of it.
++        hwc_rect_t destination = {};
+     };
+ 
+     PostResult post(const Post& postCmd);
+diff --git a/host/vulkan/post_worker_vk.cpp b/host/vulkan/post_worker_vk.cpp
+index a794571..93c3a38 100644
+--- a/host/vulkan/post_worker_vk.cpp
++++ b/host/vulkan/post_worker_vk.cpp
+@@ -189,6 +189,7 @@ std::shared_future<void> PostWorkerVk::postImpl(
+     } else {
+         // Simple case: single display, no special mode
+         addPostImage(cb, 0, 0, 0, 0, static_cast<float>(m_globalState->getZrot()), colorTransform);
++        postCmd.destination = m_globalState->getDisplayFrame();
+     }
+ 
+     constexpr const int kMaxPostRetries = 2;

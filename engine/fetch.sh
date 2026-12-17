@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Downloads the pinned engine sources and applies the Vertolis patches to crosvm.
+# Downloads the pinned engine sources and applies the Vertolis patches to them.
 set -euo pipefail
 
 CROSVM_REVISION=41ab0ff964c1daa28a8e81dcc6553d2e16dd7f0c
@@ -21,6 +21,7 @@ checkout() {
 
 checkout https://chromium.googlesource.com/crosvm/crosvm "$CROSVM_REVISION" crosvm
 git -C crosvm submodule update -q --init --depth 1 third_party/minijail third_party/perfetto
-git -C crosvm apply --index "$PWD"/patches/*.patch
+git -C crosvm apply --index "$PWD"/patches/crosvm/*.patch
 
 checkout https://github.com/google/gfxstream "$GFXSTREAM_REVISION" gfxstream
+git -C gfxstream apply --index "$PWD"/patches/gfxstream/*.patch

@@ -1,0 +1,102 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Victor-root <65600486+Victor-root@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 21:17:30 +0100
+Subject: [PATCH 15/15] gpu_display: keep the swapchain of gfxstream as large
+ as the window
+
+The sub-window of gfxstream was as large as the guest display, which is
+as large as the monitor, and the window cut it. A swapchain as large as
+the monitor can be shown in full screen by Windows or by the driver,
+over everything else. The sub-window now has the size of the window,
+follows it even when the whole display is shown, and gfxstream draws
+the display in it at the same place as before.
+---
+ gpu_display/src/gpu_display_win/surface.rs | 39 ++++++++++++++--------
+ 1 file changed, 26 insertions(+), 13 deletions(-)
+
+diff --git a/gpu_display/src/gpu_display_win/surface.rs b/gpu_display/src/gpu_display_win/surface.rs
+index c4b53c3..a6b1b4c 100644
+--- a/gpu_display/src/gpu_display_win/surface.rs
++++ b/gpu_display/src/gpu_display_win/surface.rs
+@@ -71,12 +71,14 @@ extern "C" {
+         fb_width: c_int,
+         fb_height: c_int,
+     );
++    fn gfxstream_backend_set_display_frame(x: c_int, y: c_int, width: c_int, height: c_int);
+ }
+ 
+ // Updates the rectangle in the window's client area to which gfxstream renders.
+ fn update_virtual_display_projection(
+     #[allow(unused)] host_display: impl Deref<Target = HostDisplayWrapper>,
+     #[allow(unused)] window: &GuiWindow,
++    #[allow(unused)] window_size: &Size2D<i32, HostWindowSpace>,
+     #[allow(unused)] projection_box: &Box2D<i32, HostWindowSpace>,
+ ) {
+     #[cfg(feature = "vulkan_display")]
+@@ -91,18 +93,28 @@ fn update_virtual_display_projection(
+         return;
+     }
+ 
+-    // Safe because `Window` object won't outlive the HWND.
++    // gfxstream draws in a sub-window as large as the window, never larger: one as large as the
++    // monitor could be shown in full screen by Windows or by the driver.
+     #[cfg(feature = "gfxstream_display")]
+-    unsafe {
+-        gfxstream_backend_setup_window(
+-            window.handle() as *const c_void,
+-            projection_box.min.x,
+-            projection_box.min.y,
+-            projection_box.width(),
+-            projection_box.height(),
+-            projection_box.width(),
+-            projection_box.height(),
+-        );
++    if !window_size.is_empty() {
++        // SAFETY: the `Window` object does not outlive the HWND, and no pointer is kept.
++        unsafe {
++            gfxstream_backend_set_display_frame(
++                projection_box.min.x,
++                projection_box.min.y,
++                projection_box.width(),
++                projection_box.height(),
++            );
++            gfxstream_backend_setup_window(
++                window.handle() as *const c_void,
++                0,
++                0,
++                window_size.width,
++                window_size.height,
++                window_size.width,
++                window_size.height,
++            );
++        }
+     }
+ }
+ 
+@@ -165,6 +177,7 @@ impl Surface {
+         update_virtual_display_projection(
+             host_display.lock(),
+             window,
++            &initial_host_viewport_size,
+             &virtual_display_manager.get_virtual_display_projection_box(),
+         );
+ 
+@@ -241,6 +254,7 @@ impl Surface {
+         update_virtual_display_projection(
+             self.host_display.lock(),
+             window,
++            host_viewport_size,
+             &virtual_display_projection_box,
+         );
+         self.mouse_input.update_host_to_guest_transform(
+@@ -384,9 +398,8 @@ impl Surface {
+             }
+             // "An application should return TRUE if it processes this message."
+             WindowPosMessage::WindowSizeChanging { .. } => return Some(TRUE as LRESULT),
+-            // Otherwise the picture keeps its size and its place.
+             WindowPosMessage::WindowSizeChanged { w_param, l_param }
+-                if w_param != SIZE_MINIMIZED && self.virtual_display_manager.shown_area().is_some() =>
++                if w_param != SIZE_MINIMIZED =>
+             {
+                 self.on_host_viewport_change(window, l_param)
+             }
