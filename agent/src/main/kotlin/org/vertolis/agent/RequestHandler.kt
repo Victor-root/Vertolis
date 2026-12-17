@@ -60,6 +60,7 @@ class RequestHandler(
             "hide_phone" -> done { windows.hidePhone() }
             "go_home" -> done { windows.goHome() }
             "ping" -> JSONObject()
+            "counters" -> Counters.read()
             "settings" -> done {
                 Journal.isDetailed = request.getBoolean("detailed_journal")
                 pointer.rightClickGoesBack = request.getBoolean("right_click_goes_back")

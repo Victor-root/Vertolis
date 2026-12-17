@@ -125,6 +125,7 @@ SERVER_APK = AGENT / "server/build/outputs/apk/release/server-release-unsigned.a
 AGENT_POLICY = (
     "(allow platform_app self (vsock_socket (create connect read write getattr getopt setopt shutdown)))\n"
     "(allow platform_app proc_net_tcp_udp (file (getattr open read)))\n"
+    "(allow platform_app proc_diskstats (file (getattr open read)))\n"
 )
 
 # The desktop program names the table of disks to use. The second one adds the ARM translator, see arm.py.
