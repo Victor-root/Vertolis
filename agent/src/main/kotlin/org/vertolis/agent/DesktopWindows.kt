@@ -151,7 +151,28 @@ class DesktopWindows(private val context: Context) {
         WindowManagerGlobal.getWindowManagerService().setForcedDisplaySize(display, width, height)
         // Android would put the picture in the middle.
         placeDisplay(display, false, (width - screen.physicalWidth) / 2, (height - screen.physicalHeight) / 2)
-        done()
+        // The desktop shows the phone again once it no longer has the previous size anywhere, and once the
+        // apps that start again for it, such as the home screen, have stopped rearranging themselves.
+        val area = areas[display] ?: return@await done()
+        afterDrawing(WindowContainerTransaction().setBounds(area, Rect())) {
+            Thread {
+                waitForStillPicture()
+                done()
+            }.start()
+        }
+    }
+
+    /** Until the apps in front draw nothing new for a moment, as Android counts their images. */
+    private fun waitForStillPicture() {
+        val apps = visibleTasks().mapNotNull { it.topActivity?.packageName }.distinct()
+        val limit = SystemClock.uptimeMillis() + STILL_TIMEOUT_MS
+        var previous = -1
+        while (SystemClock.uptimeMillis() < limit) {
+            val images = apps.sumOf { DrawingTimes.read(SystemReport.lines("gfxinfo", it))?.images ?: 0 }
+            if (images == previous) return
+            previous = images
+            Thread.sleep(STILL_POLL_MS)
+        }
     }
 
     /** Back to a single app on each display. The home screen comes first, so that no app opens a window. */
@@ -266,6 +287,11 @@ class DesktopWindows(private val context: Context) {
             organizer.applyTransaction(change)
             return done()
         }
+        afterDrawing(change, done)
+    }
+
+    /** Applies the change once every window concerned has drawn itself with it. */
+    private fun afterDrawing(change: WindowContainerTransaction, done: () -> Unit) {
         organizer.applySyncTransaction(
             change,
             object : WindowContainerTransactionCallback() {
@@ -346,6 +372,9 @@ class DesktopWindows(private val context: Context) {
         const val BARE_OVERLAY = "org.vertolis.overlay.bare"
         const val HOME_TIMEOUT_MS = 2000L
         const val HOME_POLL_MS = 30L
+        /** Without a new image for this long, the picture is still. */
+        const val STILL_POLL_MS = 80L
+        const val STILL_TIMEOUT_MS = 1500L
         const val MAX_TASKS = 100
 
         val PORTRAIT = setOf(
