@@ -32,7 +32,17 @@ DEVICE_IMAGES = f"aosp_cf_x86_64_only_phone-img-{ANDROID_BUILD}.zip"
 HOST_TOOLS = "cvd-host_package.tar.gz"
 EMULATOR_IMAGE = "x86_64-37.0_r06.zip"
 EMULATOR_URL = f"https://dl.google.com/android/repository/sys-img/android/{EMULATOR_IMAGE}"
+# Root for those who ask for it, managed by its own app.
+KERNELSU_URL = "https://github.com/tiann/KernelSU/releases/download/v3.3.2"
+KERNELSU_APP = "KernelSU_v3.3.2_32767-release.apk"
+KERNELSU_TOOL = "ksud-x86_64-unknown-linux-musl"
+KERNELSU_INIT = "ksuinit-x86_64"
+KERNELSU_MODULE = "lkm-x86_64-android17-6.18_kernelsu.ko"
 SHA256 = {
+    KERNELSU_APP: "6ec8cf9be90b88328e9298702b43be42c1d12f8843c34dddf8de6bee38115790",
+    KERNELSU_TOOL: "a9c4fffe1750e13e7f354fa68f59b70ca6c63c3e2c507a6e335fa5658a775b28",
+    KERNELSU_INIT: "4a5256b5207893dbc88be26fca0f53a41e7c19f029a636b791a049b65e24c764",
+    KERNELSU_MODULE: "0215881139228e39e191d52a0133edc6d5535671f21a52a962646f2a901b1c3a",
     DEVICE_IMAGES: "08fb01061d87741336e027e1e46cfb3c5244a484b62e07aa0550687937923d74",
     HOST_TOOLS: "d8e5dfa563ff838e4ab42240f79dd20d3bb3a6740be9b3e8dded56f91aca4d51",
     EMULATOR_IMAGE: "a80ad9f0f8b487df146df1c1412ee4744ba95dde471b601843b8039616be28d2",
@@ -514,12 +524,29 @@ def vbmeta_properties(images, tools):
     return {"vbmeta.size": size, "vbmeta.digest": digest.strip()}
 
 
-def write_boot_files(images, tools, boot_config, work, output):
-    for name in ("boot", "init_boot", "vendor_boot"):
-        run(sys.executable, tools / "unpack_bootimg.py", "--boot_img", images / f"{name}.img", "--out", work / name)
-    shutil.copyfile(work / "boot/kernel", output / "kernel")
+def add_root(init_boot, kernelsu, work):
+    """Returns a copy of the image that loads KernelSU before the rest of Android."""
+    tool = work / KERNELSU_TOOL
+    shutil.copyfile(kernelsu[KERNELSU_TOOL], tool)
+    tool.chmod(0o755)
+    run(tool, "boot-patch", "--boot", init_boot, "--init", kernelsu[KERNELSU_INIT],
+        "--module", kernelsu[KERNELSU_MODULE], "--out", work, "--out-name", "init_boot_root.img")
+    return work / "init_boot_root.img"
 
-    ramdisk = (work / "vendor_boot/vendor_ramdisk00").read_bytes() + (work / "init_boot/ramdisk").read_bytes()
+
+def write_boot_files(images, tools, kernelsu, boot_config, work, output):
+    sources = {name: images / f"{name}.img" for name in ("boot", "init_boot", "vendor_boot")}
+    sources["init_boot_root"] = add_root(sources["init_boot"], kernelsu, work)
+    for name, image in sources.items():
+        run(sys.executable, tools / "unpack_bootimg.py", "--boot_img", image, "--out", work / name)
+    shutil.copyfile(work / "boot/kernel", output / "kernel")
+    write_ramdisk(work, "init_boot", boot_config, output / "initrd.img")
+    write_ramdisk(work, "init_boot_root", boot_config, output / "initrd-root.img")
+    shutil.copyfile(kernelsu[KERNELSU_APP], output / "kernelsu.apk")
+
+
+def write_ramdisk(work, init_boot, boot_config, target):
+    ramdisk = (work / "vendor_boot/vendor_ramdisk00").read_bytes() + (work / init_boot / "ramdisk").read_bytes()
     lines = [(work / "vendor_boot/bootconfig").read_text().strip()]
     for key, value in boot_config.items():
         values = value if isinstance(value, (list, tuple)) else [value]
@@ -527,7 +554,7 @@ def write_boot_files(images, tools, boot_config, work, output):
     config = "\n".join(lines).encode() + b"\n\0"
     config += b"\0" * (-(len(ramdisk) + len(config)) % 4)
     trailer = struct.pack("<II", len(config), sum(config) & 0xFFFFFFFF) + b"#BOOTCONFIG\n"
-    (output / "initrd.img").write_bytes(ramdisk + config + trailer)
+    target.write_bytes(ramdisk + config + trailer)
 
 
 def main():
@@ -548,6 +575,10 @@ def main():
     device_images = download(DEVICE_IMAGES, lambda: android_build_url(DEVICE_IMAGES))
     host_tools = download(HOST_TOOLS, lambda: android_build_url(HOST_TOOLS))
     emulator = download(EMULATOR_IMAGE, lambda: EMULATOR_URL)
+    kernelsu = {
+        name: download(name, lambda: f"{KERNELSU_URL}/{name}")
+        for name in (KERNELSU_APP, KERNELSU_TOOL, KERNELSU_INIT, KERNELSU_MODULE)
+    }
 
     output = options.output.resolve()
     work = output / "work"
@@ -576,7 +607,7 @@ def main():
     boot_config["serialconsole"] = "0"
     if options.debug:
         boot_config |= {"console": "hvc1", "serialconsole": "1"}
-    write_boot_files(images, tools, boot_config, work, output)
+    write_boot_files(images, tools, kernelsu, boot_config, work, output)
     shutil.rmtree(work)
     print(f"done: {output}")
 
