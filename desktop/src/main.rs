@@ -2,6 +2,7 @@
 
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
+mod adb;
 mod agent;
 mod android;
 mod app;
@@ -18,12 +19,14 @@ mod journal;
 mod keyboard;
 mod library;
 mod message;
+mod network;
 mod output;
 mod paths;
 mod performance;
 mod placement;
 mod preferences;
 mod registry;
+mod relay;
 mod screen;
 mod session;
 mod settings;

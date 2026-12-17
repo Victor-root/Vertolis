@@ -48,7 +48,8 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// For what depends on the size of an app.
 const WORK_TIMEOUT: Duration = Duration::from_secs(3600);
 /// What the agent may write in the journal, beside its own tag.
-const LOG_TAGS: [&str; 7] = [
+const LOG_TAGS: [&str; 8] = [
+    "adb",
     "frames",
     "install",
     "keyboard",
@@ -78,6 +79,10 @@ enum Incoming {
     Link {
         link: String,
     },
+    /// Where the apps wait for connections.
+    Ports {
+        ports: Vec<u16>,
+    },
     /// For the journal.
     Log {
         tag: String,
@@ -93,6 +98,8 @@ pub enum News {
     /// All the apps of the user, after each change.
     Apps(Vec<InstalledApp>),
     Link(String),
+    /// All the ports of the apps, after each change.
+    Ports(Vec<u16>),
 }
 
 /// The app in front on a display, if any.
@@ -173,6 +180,9 @@ async fn receive(mut reader: ReadHalf<NamedPipeServer>, pending: Pending, news: 
             Incoming::Link { link } => {
                 let _ = news.send(News::Link(link));
             }
+            Incoming::Ports { ports } => {
+                let _ = news.send(News::Ports(ports));
+            }
             Incoming::Log { tag, level, message } => {
                 let tag = LOG_TAGS.iter().find(|known| **known == tag).unwrap_or(&"agent");
                 journal::remember(tag, level.parse().unwrap_or(Level::Info), &message);
@@ -212,6 +222,8 @@ impl Agent {
             "right_click_goes_back": settings.right_click_goes_back,
             "drag_scrolls": settings.drag_scrolls,
             "frame_counter": settings.frame_counter,
+            "adb": settings.adb,
+            "shared_network": settings.shared_network,
         }))
         .await
     }
@@ -324,6 +336,21 @@ impl Agent {
             result = transfer => result,
             answer = self.request_within(WORK_TIMEOUT, request) => answer,
         }
+    }
+
+    /// Opens a connection to a port of Android itself.
+    pub async fn connect_to(&self, target: u16) -> Result<NamedPipeServer> {
+        let port = self.next_port();
+        let pipe = listen(&self.host_id, port)?;
+        self.tell(json!({"type": "relay", "port": port, "target": target}))
+            .await?;
+        timeout(REQUEST_TIMEOUT, pipe.connect()).await??;
+        Ok(pipe)
+    }
+
+    /// Makes this public key the only one that adb accepts.
+    pub async fn allow_adb(&self, key: &str) -> Result<()> {
+        self.order(json!({"type": "allow_adb", "key": key})).await
     }
 
     pub async fn install(&self, file: &str) -> Result<()> {

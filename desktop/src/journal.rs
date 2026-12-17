@@ -39,7 +39,8 @@ const LARGEST_FILE: u64 = 20 << 20;
 const FLUSH_PAUSE: Duration = Duration::from_secs(1);
 
 /// The parts of this program, by module. The first that matches wins.
-const TAGS: [(&str, &str); 15] = [
+const TAGS: [(&str, &str); 18] = [
+    ("vertolis::adb", "adb"),
     ("vertolis::agent", "link"),
     ("vertolis::android", "start"),
     ("vertolis::desktop", "window"),
@@ -49,9 +50,11 @@ const TAGS: [(&str, &str); 15] = [
     ("vertolis::installer", "install"),
     ("vertolis::keyboard", "keyboard"),
     ("vertolis::library", "install"),
+    ("vertolis::network", "network"),
     ("vertolis::performance", "performance"),
     ("vertolis::placement", "window"),
     ("vertolis::preferences", "settings"),
+    ("vertolis::relay", "network"),
     ("vertolis::session", "window"),
     ("vertolis::settings", "settings"),
     ("vertolis::shell", "install"),

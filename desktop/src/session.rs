@@ -19,6 +19,7 @@ use tokio::sync::watch;
 use tokio::task::spawn_local;
 use tokio::time::timeout;
 
+use crate::adb::Adb;
 use crate::agent::Agent;
 use crate::agent::News;
 use crate::agent::WindowContent;
@@ -38,6 +39,7 @@ use crate::format::fit;
 use crate::journal;
 use crate::keyboard::Keymap;
 use crate::library::Library;
+use crate::network::SharedPorts;
 use crate::paths;
 use crate::preferences::Preferences;
 use crate::settings::Settings;
@@ -62,6 +64,8 @@ pub struct Session {
     changed: watch::Sender<()>,
     phone_format: Cell<Format>,
     window_size: Cell<WindowSize>,
+    adb: RefCell<Option<Adb>>,
+    ports: Mutex<SharedPorts>,
 }
 
 #[derive(Default)]
@@ -99,6 +103,8 @@ impl Session {
             changed: watch::Sender::default(),
             phone_format: Cell::new(settings.phone_format),
             window_size: Cell::new(settings.window_size),
+            adb: RefCell::default(),
+            ports: Mutex::default(),
         }
     }
 
@@ -152,6 +158,7 @@ impl Session {
         log::info!("Android follows {preferences:?}");
         agent.configure(&preferences).await?;
         agent.use_settings(settings).await?;
+        self.use_adb(settings.adb, &agent).await;
         if let Some(layout) = self.keyboard.get() {
             agent.use_keyboard(&Keymap::of(layout)).await?;
         }
@@ -174,14 +181,18 @@ impl Session {
         }
         let session = self.clone();
         let (apps, mut lists) = watch::channel(Vec::new());
+        let messenger = agent.clone();
         spawn_local(async move {
             while let Some(news) = news.recv().await {
                 match news {
                     News::Window(content) => session.update(content).await,
                     News::Apps(list) => drop(apps.send_replace(list)),
                     News::Link(link) => shell::open_link(&link),
+                    News::Ports(ports) => session.ports.lock().await.follow(&ports, &messenger).await,
                 }
             }
+            // The next agent tells its own ports.
+            *session.ports.lock().await = SharedPorts::default();
         });
         // On its own, so that the windows never wait for the shortcuts.
         let session = self.clone();
@@ -198,11 +209,13 @@ impl Session {
     /// Forgets an agent that stopped by itself, its windows stay for the next one.
     pub fn disconnect(&self) {
         self.state.borrow_mut().agent = None;
+        self.adb.take();
     }
 
     /// Takes the windows away, Android is about to stop or has stopped.
     pub fn end(&self) {
         self.state.take();
+        self.adb.take();
         self.desktop.forget();
     }
 
@@ -523,9 +536,21 @@ impl Session {
             return Ok(());
         };
         agent.use_settings(settings).await?;
+        self.use_adb(settings.adb, &agent).await;
         match self.has_phone() && has_other_format {
             true => self.open_phone().await,
             false => Ok(()),
+        }
+    }
+
+    async fn use_adb(&self, wanted: bool, agent: &Agent) {
+        if !wanted {
+            self.adb.take();
+        } else if self.adb.borrow().is_none() {
+            match Adb::start(agent.clone()).await {
+                Ok(adb) => drop(self.adb.replace(Some(adb))),
+                Err(e) => log::error!("adb cannot be used: {e:#}"),
+            }
         }
     }
 

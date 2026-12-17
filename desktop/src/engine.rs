@@ -36,6 +36,8 @@ const GPU: &str = "backend=gfxstream,context-types=gfxstream-vulkan:gfxstream-co
     glx=false,surfaceless=false,vulkan=true,wsi=vk";
 /// Read by the window manager added to the engine.
 const WINDOW_OWNER: &str = "VERTOLIS_WINDOW_OWNER";
+/// Makes the network card of the engine pass on what devices and apps say to find each other.
+const SHARED_NETWORK: &str = "VERTOLIS_SHARED_NETWORK";
 /// Software drivers return memory that the virtual machine cannot map unless gfxstream allocates it.
 const SOFTWARE_VULKAN: &str = "renderer-features=VulkanAllocateHostMemory:enabled,";
 
@@ -108,6 +110,7 @@ impl Engine {
         command
             .arg(&installed.kernel)
             .env(WINDOW_OWNER, window_owner.to_string())
+            .env(SHARED_NETWORK, if settings.shared_network { "1" } else { "0" })
             .stdin(Stdio::null())
             .stdout(engine_output.try_clone()?)
             .stderr(engine_output)

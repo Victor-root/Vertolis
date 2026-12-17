@@ -33,6 +33,10 @@ pub struct Settings {
     /// Shows how many images the app in front draws each second.
     pub frame_counter: bool,
     pub memory_mib: u32,
+    /// Whether the devices of the local network can reach the apps.
+    pub shared_network: bool,
+    /// Opens Android to the tools of developers.
+    pub adb: bool,
     /// Keeps Android on without any open app, to receive notifications.
     pub keep_running: bool,
     pub idle_minutes: u64,
@@ -55,6 +59,8 @@ impl Default for Settings {
             phone_format: Format::CompactPhone,
             frame_counter: false,
             memory_mib: 2048,
+            shared_network: false,
+            adb: false,
             keep_running: false,
             idle_minutes: 10,
             right_click_goes_back: true,
