@@ -28,5 +28,6 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="1.8.260803003" />
     <Content Include="Assets\*" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\Frames\*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

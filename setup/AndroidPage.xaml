@@ -40,6 +40,13 @@
                             VerticalAlignment="Top"
                             Background="{StaticResource DeviceEdgeBrush}"
                             CornerRadius="0,2,2,0" />
+                        <!--  The picture of a real device, under its screen, which Android fills.  -->
+                        <Image
+                            x:Name="FrameImage"
+                            HorizontalAlignment="Left"
+                            VerticalAlignment="Top"
+                            IsHitTestVisible="False"
+                            Visibility="Collapsed" />
                         <Border
                             x:Name="Device"
                             Background="#0B0D0E"

@@ -223,10 +223,10 @@
     <value>TV</value>
   </data>
   <data name="Inches_compact_phone" xml:space="preserve">
-    <value>6.1 in</value>
+    <value>6.3 in</value>
   </data>
   <data name="Inches_large_phone" xml:space="preserve">
-    <value>6.7 in</value>
+    <value>6.8 in</value>
   </data>
   <data name="Inches_foldable" xml:space="preserve">
     <value>7.6 in</value>
@@ -241,10 +241,10 @@
     <value>16:9</value>
   </data>
   <data name="Screen_compact_phone" xml:space="preserve">
-    <value>6.1 in, 1080 × 2340</value>
+    <value>6.3 in, 1080 × 2424</value>
   </data>
   <data name="Screen_large_phone" xml:space="preserve">
-    <value>6.7 in, 1440 × 3120</value>
+    <value>6.8 in, 1344 × 2992</value>
   </data>
   <data name="Screen_foldable" xml:space="preserve">
     <value>7.6 in, 1856 × 2160</value>

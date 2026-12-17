@@ -9,8 +9,8 @@ internal sealed record Format(string Name, int Width, int Height)
 {
     public static readonly IReadOnlyList<Format> All =
     [
-        new("compact_phone", 360, 780),
-        new("large_phone", 411, 891),
+        new("compact_phone", 360, 808),
+        new("large_phone", 411, 915),
         new("foldable", 707, 823),
         new("small_tablet", 1007, 601),
         new("tablet", 1280, 800),

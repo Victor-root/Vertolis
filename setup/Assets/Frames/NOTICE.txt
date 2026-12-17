@@ -1,0 +1,7 @@
+These device frames come from the Android Open Source Project:
+https://android.googlesource.com/platform/tools/adt/idea/+/refs/heads/mirror-goog-studio-main/artwork/resources/device-art-resources/
+
+Copyright (C) 2025 The Android Open Source Project
+Licensed under the Apache License, Version 2.0, in LICENSE.txt next to this file.
+
+They were converted from WebP to PNG, and nothing else was changed.
