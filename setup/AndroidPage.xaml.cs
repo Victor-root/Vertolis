@@ -56,14 +56,16 @@ internal sealed partial class AndroidPage : Page
         Time.Text = Units.Now();
         Day.Text = Units.Today();
         Stop.Visibility = overview.IsRunning ? Visibility.Visible : Visibility.Collapsed;
-        var isBusy = isAsking || overview.IsStarting;
+        var isChanging = overview.IsStarting || overview.IsStopping;
+        var isBusy = isAsking || isChanging;
         Open.IsEnabled = Stop.IsEnabled = !isBusy;
         Open.Content = Texts.Get(overview.IsPhoneOpen ? "ShowAndroid" : "OpenAndroid");
-        Activity.IsActive = overview.IsStarting;
-        Activity.Visibility = overview.IsStarting ? Visibility.Visible : Visibility.Collapsed;
+        Activity.IsActive = isChanging;
+        Activity.Visibility = isChanging ? Visibility.Visible : Visibility.Collapsed;
         State.Text = Texts.Get(overview switch
         {
             { IsStarting: true } => "AndroidStarts",
+            { IsStopping: true } => "AndroidStops",
             { IsPhoneOpen: true } => "AndroidIsOpen",
             { IsRunning: true } => "AndroidIsReady",
             _ => "AndroidIsOff",

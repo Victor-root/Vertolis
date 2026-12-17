@@ -153,9 +153,9 @@ internal sealed partial class JournalPage : Page
         await RestartAsync();
 
     private async void OnDetailedToggled(object sender, RoutedEventArgs e) =>
-        await BackgroundProgram.ChangeSettingAsync("detailed_journal", Detailed.IsOn);
+        await TryAsync(() => BackgroundProgram.ChangeSettingAsync("detailed_journal", Detailed.IsOn));
 
-    private async void OnCopy(object sender, RoutedEventArgs e)
+    private async void OnCopy(object sender, RoutedEventArgs e) => await TryAsync(async () =>
     {
         var text = (string?)await BackgroundProgram.AskAsync(Wanted("journal_text", 0)) ?? "";
         var package = new DataPackage();
@@ -166,14 +166,29 @@ internal sealed partial class JournalPage : Page
         Copy.Content = Texts.Get("JournalCopied");
         await Task.Delay(CopiedPause);
         Copy.Content = Texts.Get("JournalCopy");
-    }
+    });
 
-    private async void OnForget(object sender, RoutedEventArgs e)
+    private async void OnForget(object sender, RoutedEventArgs e) => await TryAsync(async () =>
     {
         await BackgroundProgram.AskAsync(new JsonObject { ["type"] = "forget_journal" });
         tags.Clear();
         Tags.Children.Clear();
         await RestartAsync();
+    });
+
+    private async Task TryAsync(Func<Task> action)
+    {
+        try
+        {
+            await action();
+            Failure.IsOpen = false;
+        }
+        catch (Exception e)
+        {
+            Failure.Title = Texts.Get("Failed");
+            Failure.Message = e.Message;
+            Failure.IsOpen = true;
+        }
     }
 
     private void OnFolder(object sender, RoutedEventArgs e)

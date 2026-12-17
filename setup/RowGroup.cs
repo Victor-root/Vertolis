@@ -14,13 +14,9 @@ internal sealed partial class RowGroup : Grid
         Children.Add(rows);
     }
 
-    public int Count => rows.Children.Count;
-
     public void Add(SettingRow row)
     {
-        row.HasLine = Count > 0;
+        row.HasLine = rows.Children.Count > 0;
         rows.Children.Add(row);
     }
-
-    public void Clear() => rows.Children.Clear();
 }

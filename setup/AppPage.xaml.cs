@@ -14,6 +14,8 @@ internal sealed partial class AppPage : Page
     private readonly ChoiceList windowSize;
     private readonly Switch shortcut;
     private InstalledApp? shown;
+    /// <summary>What is shown may not be true any more, even if nothing seems to have changed.</summary>
+    private bool isDoubtful;
     private string? iconOf;
     private bool opensInPhone = true;
     private bool isRunning;
@@ -89,11 +91,12 @@ internal sealed partial class AppPage : Page
     {
         isRunning = overview.IsRunning;
         ForceStop.IsEnabled = isRunning;
-        if (app == shown)
+        if (app == shown && !isDoubtful)
         {
             return;
         }
-        var previous = shown;
+        var previous = isDoubtful ? null : shown;
+        isDoubtful = false;
         shown = app;
         AppName.Text = app.Label;
         Version.Text = Texts.Get("Version", app.Version);
@@ -226,8 +229,7 @@ internal sealed partial class AppPage : Page
         catch (Exception e)
         {
             ShowFailure(e);
-            // Whatever was shown is read again.
-            shown = null;
+            isDoubtful = true;
         }
         SetBusy(false);
     }

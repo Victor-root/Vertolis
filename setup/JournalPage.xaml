@@ -8,6 +8,7 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
@@ -44,8 +45,14 @@
 
         <local:WrapPanel x:Name="Tags" Grid.Row="1" Margin="24,12,24,12" Spacing="6" />
 
-        <Border
+        <InfoBar
+            x:Name="Failure"
             Grid.Row="2"
+            Margin="24,0,24,12"
+            Severity="Error" />
+
+        <Border
+            Grid.Row="3"
             Background="{ThemeResource LayerFillColorDefaultBrush}"
             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
             BorderThickness="0,1,0,0">

@@ -453,4 +453,7 @@
   <data name="SharedClipboardHint" xml:space="preserve">
     <value>Un texte copié dans Windows peut être collé dans les applications, et inversement.</value>
   </data>
+  <data name="AndroidStops" xml:space="preserve">
+    <value>Android s'arrête…</value>
+  </data>
 </root>
