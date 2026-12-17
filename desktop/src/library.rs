@@ -12,7 +12,7 @@ use serde::Serialize;
 use serde_json::Value;
 use serde_json::json;
 
-use crate::agent::Agent;
+use crate::app::App;
 use crate::app::is_package_name;
 use crate::desktop::Presentation;
 use crate::format::WindowSize;
@@ -27,7 +27,7 @@ const RESERVED_NAMES: [&str; 6] = ["con", "prn", "aux", "nul", "com", "lpt"];
 /// An app that the user installed, as Android lists it.
 #[derive(Clone, Debug, Deserialize)]
 pub struct InstalledApp {
-    package: String,
+    pub package: String,
     label: String,
     version: String,
     /// Changes with each update.
@@ -121,8 +121,7 @@ impl Library {
     }
 
     /// Keeps what Android says now about an app.
-    pub async fn refresh(&mut self, package: &str, agent: &Agent) -> Result<()> {
-        let details = agent.manage("details", package).await?;
+    pub fn refresh(&mut self, package: &str, details: Value) -> Result<()> {
         self.entry(package)?.details = details;
         self.save()
     }
@@ -150,7 +149,8 @@ impl Library {
         self.icons.join(format!("{package}.ico"))
     }
 
-    pub async fn sync(&mut self, apps: &[InstalledApp], agent: &Agent) -> Result<()> {
+    /// Takes away the apps that are gone, and returns those that are new or changed.
+    pub fn compare(&mut self, apps: &[InstalledApp]) -> Result<Vec<InstalledApp>> {
         let apps: Vec<_> = apps.iter().filter(|app| is_package_name(&app.package)).collect();
         let installed: HashSet<_> = apps.iter().map(|app| app.package.as_str()).collect();
         let gone: Vec<_> = self
@@ -162,27 +162,23 @@ impl Library {
         for package in gone {
             self.remove(&package)?;
         }
-        for app in apps {
-            let known = self.entries.get(&app.package);
-            let is_known = known.is_some_and(|entry| {
+        let is_known = |app: &InstalledApp| {
+            self.entries.get(&app.package).is_some_and(|entry| {
                 (&entry.label, &entry.version, entry.updated) == (&app.label, &app.version, app.updated)
-            });
-            if !is_known {
-                self.add(app, agent).await?;
-            }
-        }
-        Ok(())
+            })
+        };
+        Ok(apps.into_iter().filter(|app| !is_known(app)).cloned().collect())
     }
 
-    async fn add(&mut self, app: &InstalledApp, agent: &Agent) -> Result<()> {
+    /// `known` is what Android says about the app on its page.
+    pub fn add(&mut self, app: &InstalledApp, presented: &App, known: Value) -> Result<()> {
         log::info!(
             "{} {} is installed, {} MB",
             app.package,
             app.version,
             app.size >> 20
         );
-        let details = agent.describe(&app.package).await?;
-        let icon = details.save_icon(&self.icons)?;
+        let icon = presented.save_icon(&self.icons)?;
         let previous = self.entries.get(&app.package).cloned();
         let shortcut = match &previous {
             Some(entry) if entry.label == app.label => entry.shortcut.clone(),
@@ -214,13 +210,12 @@ impl Library {
             size: app.size,
         })?;
         shell::register_notifications(&app.package, &app.label, &icon)?;
-        let known = agent.manage("details", &app.package).await?;
         self.entries.insert(
             app.package.clone(),
             Entry {
                 label: app.label.clone(),
                 updated: app.updated,
-                portrait: details.portrait,
+                portrait: presented.portrait,
                 shortcut,
                 version: app.version.clone(),
                 window_size: previous.and_then(|entry| entry.window_size),

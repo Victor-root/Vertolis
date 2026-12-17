@@ -14,6 +14,8 @@ use tokio::time::sleep;
 
 use crate::agent::Agent;
 
+const ACCEPT_PAUSE: Duration = Duration::from_millis(100);
+
 /// Accepts connections while it exists. Those that are open live on until one side ends them.
 pub struct Relay {
     task: AbortHandle,
@@ -28,11 +30,20 @@ impl Relay {
         let connections = Rc::new(());
         let open = connections.clone();
         let task = spawn_local(async move {
-            while let Ok((stream, _)) = listener.accept().await {
+            loop {
+                let stream = match listener.accept().await {
+                    Ok((stream, _)) => stream,
+                    // Windows reports here a client that left too soon.
+                    Err(e) => {
+                        log::debug!("a connection to port {target} of Android is lost: {e}");
+                        sleep(ACCEPT_PAUSE).await;
+                        continue;
+                    }
+                };
                 let (agent, open) = (agent.clone(), open.clone());
                 spawn_local(async move {
                     let _open = open;
-                    if let Err(e) = join(stream, &agent, target, patience).await {
+                    if let Err(e) = join(stream, agent, target, patience).await {
                         log::debug!("connection to port {target} of Android ended: {e:#}");
                     }
                 });
@@ -56,10 +67,12 @@ impl Drop for Relay {
     }
 }
 
-async fn join(stream: TcpStream, agent: &Agent, target: u16, patience: Duration) -> Result<()> {
+async fn join(stream: TcpStream, agent: Agent, target: u16, patience: Duration) -> Result<()> {
     stream.set_nodelay(true)?;
     let (mut from_client, mut to_client) = stream.into_split();
     let (mut from_android, mut to_android) = split(agent.connect_to(target).await?);
+    // The connection can outlive it.
+    drop(agent);
     let questions = async {
         // Nothing tells Android that the client has finished, the pipe can only be closed as a whole.
         copy(&mut from_client, &mut to_android).await?;

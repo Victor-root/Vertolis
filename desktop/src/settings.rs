@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use anyhow::Context;
 use anyhow::Result;
+use anyhow::bail;
 use serde::Deserialize;
 use serde::Serialize;
 use serde_json::Map;
@@ -22,7 +23,7 @@ pub enum Place {
 }
 
 #[derive(Debug, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Settings {
     /// Gives the main window the accent color of Windows instead of the green of Vertolis.
     pub follow_windows_color: bool,
@@ -93,7 +94,10 @@ impl Settings {
     pub fn with(&self, changes: Map<String, Value>) -> Result<Self> {
         let mut settings = serde_json::to_value(self)?;
         for (name, value) in changes {
-            settings[name] = value;
+            let Some(setting) = settings.get_mut(&name) else {
+                bail!("there is no setting {name}");
+            };
+            *setting = value;
         }
         Ok(serde_json::from_value(settings)?)
     }
@@ -127,6 +131,12 @@ mod tests {
         assert!(!change("drag_scrolls", false.into()).unwrap().drag_scrolls);
         assert!(change("drag_scrolls", "no".into()).is_err());
         assert!(change("unknown", true.into()).is_err());
+    }
+
+    #[test]
+    fn settings_of_a_newer_version_are_ignored() {
+        let settings: Settings = serde_json::from_str(r#"{"idle_minutes": 5, "unknown": 1}"#).unwrap();
+        assert_eq!(settings.idle_minutes, 5);
     }
 
     #[test]

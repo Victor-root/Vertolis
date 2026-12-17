@@ -38,6 +38,7 @@ use crate::format::WindowSize;
 use crate::format::fit;
 use crate::journal;
 use crate::keyboard::Keymap;
+use crate::library::InstalledApp;
 use crate::library::Library;
 use crate::network::SharedPorts;
 use crate::notifications::Notification;
@@ -54,7 +55,20 @@ const MAIN_DISPLAY: u32 = 0;
 const ANDROID_DPI: u32 = 160;
 const OPENING_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// What Android is doing, for the main window.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub enum Phase {
+    Starting,
+    Stopping,
+    /// On or off.
+    #[default]
+    Steady,
+}
+
 pub struct Session {
+    phase: Cell<Phase>,
+    /// Held while the phone opens or closes, which both take several steps.
+    phone_changes: Mutex<()>,
     desktop: Desktop,
     icons: PathBuf,
     library: Mutex<Library>,
@@ -105,6 +119,8 @@ impl Session {
     ) -> Self {
         desktop.share_clipboard(settings.shared_clipboard);
         Self {
+            phase: Cell::default(),
+            phone_changes: Mutex::default(),
             desktop,
             icons,
             library: Mutex::new(library),
@@ -150,10 +166,16 @@ impl Session {
         json!({
             "version": env!("VERTOLIS_VERSION"),
             "running": is_running,
+            "starting": self.phase.get() == Phase::Starting,
+            "stopping": self.phase.get() == Phase::Stopping,
             "phone": self.has_phone(),
             "front": front,
             "apps": self.library.lock().await.overview(),
         })
+    }
+
+    pub fn enter(&self, phase: Phase) {
+        self.phase.set(phase);
     }
 
     pub fn library(&self) -> &Mutex<Library> {
@@ -169,6 +191,8 @@ impl Session {
     ) -> Result<()> {
         let preferences = Preferences::current();
         log::info!("Android follows {preferences:?}");
+        // From now on, changes of the settings go to the agent.
+        self.state.borrow_mut().agent = Some(agent.clone());
         agent.configure(&preferences).await?;
         agent.use_settings(settings).await?;
         self.use_adb(settings.adb, &agent).await;
@@ -177,7 +201,6 @@ impl Session {
         }
         let areas = {
             let mut state = self.state.borrow_mut();
-            state.agent = Some(agent.clone());
             // A new agent knows nothing of the sizes that the previous one had.
             let areas = state
                 .displays
@@ -216,10 +239,29 @@ impl Session {
             while lists.changed().await.is_ok() {
                 let list = lists.borrow_and_update().clone();
                 // The next change tries again.
-                let _ = session.library.lock().await.sync(&list, &agent).await;
+                if let Err(e) = session.sync(&list, &agent).await {
+                    log::warn!("the list of apps is not up to date: {e:#}");
+                }
             }
         });
         Ok(())
+    }
+
+    /// Android is asked while nobody waits for the library.
+    async fn sync(&self, apps: &[InstalledApp], agent: &Agent) -> Result<()> {
+        let changed = self.library.lock().await.compare(apps)?;
+        for app in changed {
+            let presented = agent.describe(&app.package).await?;
+            let details = agent.manage("details", &app.package).await?;
+            self.library.lock().await.add(&app, &presented, details)?;
+        }
+        Ok(())
+    }
+
+    /// Asks Android again about an app, for its page.
+    pub async fn refresh(&self, package: &str, agent: &Agent) -> Result<()> {
+        let details = agent.manage("details", package).await?;
+        self.library.lock().await.refresh(package, details)
     }
 
     /// Forgets an agent that stopped by itself, its windows stay for the next one.
@@ -267,6 +309,7 @@ impl Session {
     /// Opens the window with the whole phone, or brings it to the front. It shows the home screen if it
     /// was closed.
     pub async fn open_phone(&self) -> Result<()> {
+        let _change = self.phone_changes.lock().await;
         let format = self.phone_format.get();
         if self.read(MAIN_DISPLAY, |known| known.phone == Some(format)) {
             self.desktop.show(MAIN_DISPLAY, self.phone()).await;
@@ -298,12 +341,21 @@ impl Session {
                 self.desktop.reveal(MAIN_DISPLAY);
                 log::info!("the phone opened in {} ms", started.elapsed().as_millis());
             }
-            Err(_) => self.change(MAIN_DISPLAY, |known| known.phone = None),
+            Err(_) => {
+                self.change(MAIN_DISPLAY, |known| {
+                    known.phone = None;
+                    known.area = None;
+                });
+                // Android may have done a part of it.
+                let _ = agent.hide_phone().await;
+                self.desktop.show_part(MAIN_DISPLAY, None);
+            }
         }
         opened
     }
 
     pub async fn close_phone(&self) -> Result<()> {
+        let _change = self.phone_changes.lock().await;
         if !self.has_phone() {
             return Ok(());
         }
@@ -339,11 +391,12 @@ impl Session {
             // Rounded down, so that no tablet falls under the size that makes it one.
             density: ANDROID_DPI * width as u32 / shape.0 as u32,
         };
-        if self.change(display, |known| known.area.replace(area)) == Some(area) {
+        if self.read(display, |known| known.area) == Some(area) {
             return Ok(());
         }
         log::info!("the phone gets {area:?}");
         agent.show_phone(display, area).await?;
+        self.change(display, |known| known.area = Some(area));
         let part = Part {
             width: area.width as u16,
             height: area.height as u16,

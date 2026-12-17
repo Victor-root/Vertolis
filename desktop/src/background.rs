@@ -142,7 +142,7 @@ impl SettingsKeeper {
     }
 
     async fn refresh(&self, package: &str, agent: &Agent) -> Result<()> {
-        self.session.library().lock().await.refresh(package, agent).await
+        self.session.refresh(package, agent).await
     }
 }
 
@@ -158,12 +158,7 @@ async fn answer(
         Request::ForgetJournal => journal::forget(),
         Request::Settings => return Ok(serde_json::to_value(Settings::load(&keeper.path)?)?),
         Request::ChangeSettings(changes) => keeper.change(changes).await?,
-        Request::Overview => {
-            let mut overview = keeper.session.overview().await;
-            // A locked Android that does not run yet is starting.
-            overview["starting"] = (overview["running"] == false && android.try_lock().is_err()).into();
-            return Ok(overview);
-        }
+        Request::Overview => return Ok(keeper.session.overview().await),
         Request::ChangeApp { package, change } => {
             keeper.session.library().lock().await.change(&package, change)?;
         }

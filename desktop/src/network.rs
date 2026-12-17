@@ -9,6 +9,9 @@ use tokio::net::TcpListener;
 use crate::agent::Agent;
 use crate::relay::Relay;
 
+/// An app must not answer in the place of adb to the programs of this computer.
+const REFUSED: [u16; 2] = [5037, 58526];
+const MOST_PORTS: usize = 100;
 const PATIENCE: Duration = Duration::from_secs(30);
 
 /// The ports of this computer that lead to an app.
@@ -26,7 +29,7 @@ impl SharedPorts {
             is_kept
         });
         for port in wanted {
-            if self.0.contains_key(port) {
+            if self.0.contains_key(port) || REFUSED.contains(port) || self.0.len() >= MOST_PORTS {
                 continue;
             }
             match TcpListener::bind((Ipv4Addr::UNSPECIFIED, *port)).await {

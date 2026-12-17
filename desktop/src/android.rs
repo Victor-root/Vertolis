@@ -7,6 +7,7 @@ use anyhow::Result;
 use anyhow::bail;
 use serde_json::Value;
 use serde_json::json;
+use tokio::time::sleep;
 use tokio::time::timeout;
 use uuid::Uuid;
 
@@ -18,6 +19,7 @@ use crate::hypervisor;
 use crate::message::Request;
 use crate::paths::Installed;
 use crate::paths::User;
+use crate::session::Phase;
 use crate::session::Session;
 use crate::settings::Place;
 use crate::settings::Settings;
@@ -26,6 +28,7 @@ use crate::text::Text;
 const START_TIMEOUT: Duration = Duration::from_secs(300);
 /// Android starts the agent again by itself if it stops.
 const RECONNECTION_TIMEOUT: Duration = Duration::from_secs(20);
+const LISTEN_PAUSE: Duration = Duration::from_millis(50);
 const STOP_TIMEOUT: Duration = Duration::from_secs(30);
 
 const ROOT_PACKAGE: &str = "me.weishu.kernelsu";
@@ -128,7 +131,10 @@ impl Android {
             self.mend().await;
         }
         if self.running.is_none() {
-            self.running = Some(self.start().await?);
+            self.session.enter(Phase::Starting);
+            let started = self.start().await;
+            self.session.enter(Phase::Steady);
+            self.running = Some(started?);
         }
         let Some(running) = &mut self.running else {
             bail!("Android did not start");
@@ -168,7 +174,16 @@ impl Android {
     }
 
     async fn reconnect(&self, host_id: &str) -> Result<Agent> {
-        let (agent, news) = timeout(RECONNECTION_TIMEOUT, AgentListener::new(host_id)?.accept()).await??;
+        let connection = async {
+            loop {
+                match AgentListener::new(host_id) {
+                    Ok(listener) => return listener.accept().await,
+                    // What used the previous connection is still ending.
+                    Err(_) => sleep(LISTEN_PAUSE).await,
+                }
+            }
+        };
+        let (agent, news) = timeout(RECONNECTION_TIMEOUT, connection).await??;
         let settings = Settings::load(&self.user.settings)?;
         self.session.follow(agent.clone(), news, &settings).await?;
         Ok(agent)
@@ -201,6 +216,8 @@ impl Android {
             ),
         };
         log::info!("Android is ready after {:.1} s", started.elapsed().as_secs_f64());
+        // The user may have changed some of them meanwhile.
+        let settings = Settings::load(&self.user.settings)?;
         self.session.follow(agent.clone(), contents, &settings).await?;
         if let Err(e) = self.manage_root(&agent, settings.root).await {
             log::error!("the app of KernelSU could not be changed: {e:#}");
@@ -226,11 +243,18 @@ impl Android {
 
     /// Powers Android off. If it does not cooperate, the engine is ended and the reason returned.
     pub async fn stop(&mut self) -> Result<()> {
-        let Some(mut running) = self.running.take() else {
+        let Some(running) = self.running.take() else {
             return Ok(());
         };
         log::info!("stopping Android");
         self.session.end();
+        self.session.enter(Phase::Stopping);
+        let stopped = Self::power_off(running).await;
+        self.session.enter(Phase::Steady);
+        stopped
+    }
+
+    async fn power_off(mut running: Running) -> Result<()> {
         running
             .agent
             .shutdown()
