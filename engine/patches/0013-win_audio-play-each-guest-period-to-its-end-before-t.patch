@@ -1,0 +1,86 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Victor-root <65600486+Victor-root@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 03:44:13 +0100
+Subject: [PATCH 13/13] win_audio: play each guest period to its end before
+ taking the next one
+
+---
+ win_audio/src/win_audio_impl/async_stream.rs | 62 +++++++++++++-------
+ 1 file changed, 41 insertions(+), 21 deletions(-)
+
+diff --git a/win_audio/src/win_audio_impl/async_stream.rs b/win_audio/src/win_audio_impl/async_stream.rs
+index 412e47e..efc99c4 100644
+--- a/win_audio/src/win_audio_impl/async_stream.rs
++++ b/win_audio/src/win_audio_impl/async_stream.rs
+@@ -211,30 +211,50 @@ impl AsyncPlaybackBufferStream for WinAudioRenderer {
+             }
+         }
+ 
+-        if let RendererStream::Device((device_renderer, _)) = &mut self.device.renderer_stream {
+-            if device_renderer.should_get_next_win_buffer {
+-                if let Err(e) = device_renderer.async_next_win_buffer().await {
+-                    Self::handle_playback_logging_on_error(&e);
+-                    // At this point, the `DeviceRenderer` doesn't exist, so we assume that
+-                    // there were no available audio devices.
+-                    base::info!(
+-                        "async_next_win_buffer failed. Starting NoopStream and start \
+-                        listening for a new default device"
++        if let RendererStream::Device((device_renderer, playback_resampler_buffer)) =
++            &mut self.device.renderer_stream
++        {
++            // The guest gives whole periods, which can be longer than the ones of Windows. All of
++            // the last one must be played before the next one is taken, otherwise the guest would
++            // run out of samples.
++            let ready = async {
++                loop {
++                    if device_renderer.should_get_next_win_buffer {
++                        device_renderer.async_next_win_buffer().await?;
++                        device_renderer.should_get_next_win_buffer = false;
++                    }
++                    let Some(next_period) = playback_resampler_buffer.get_next_period() else {
++                        return Ok::<(), RenderError>(());
++                    };
++                    DeviceRendererWrapper::write_slice_to_wasapi_buffer_and_release_buffer(
++                        device_renderer,
++                        next_period,
+                     );
+-                    self.device.renderer_stream =
+-                        DeviceRendererWrapper::create_noop_stream_with_device_notification(
+-                            self.device.num_channels,
+-                            self.device.guest_frame_rate,
+-                            self.device.incoming_buffer_size_in_frames,
+-                        )
+-                        .inspect_err(|e| match &e {
+-                            RenderError::WinAudioError(win_audio_error) => {
+-                                log_playback_error_with_limit(win_audio_error.into())
+-                            }
+-                            _ => log_playback_error_with_limit((&WinAudioError::Unknown).into()),
+-                        })?;
++                    device_renderer.should_get_next_win_buffer = true;
+                 }
+             }
++            .await;
++            if let Err(e) = ready {
++                Self::handle_playback_logging_on_error(&e);
++                // At this point, the `DeviceRenderer` doesn't exist, so we assume that
++                // there were no available audio devices.
++                base::info!(
++                    "async_next_win_buffer failed. Starting NoopStream and start \
++                    listening for a new default device"
++                );
++                self.device.renderer_stream =
++                    DeviceRendererWrapper::create_noop_stream_with_device_notification(
++                        self.device.num_channels,
++                        self.device.guest_frame_rate,
++                        self.device.incoming_buffer_size_in_frames,
++                    )
++                    .inspect_err(|e| match &e {
++                        RenderError::WinAudioError(win_audio_error) => {
++                            log_playback_error_with_limit(win_audio_error.into())
++                        }
++                        _ => log_playback_error_with_limit((&WinAudioError::Unknown).into()),
++                    })?;
++            }
+         }
+ 
+         if let RendererStream::Noop(noop_renderer) = &mut self.device.renderer_stream {
