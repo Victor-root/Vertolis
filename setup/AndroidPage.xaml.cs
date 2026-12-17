@@ -107,10 +107,9 @@ internal sealed partial class AndroidPage : Page
         ShowHere.Content = Texts.Get("ShowHere");
         Controls.Height = ControlsHeight;
         ControlsRow.Margin = new Thickness(0, ControlsGap, 0, 0);
-        foreach (var button in ControlButtons.Children.OfType<AppBarButton>())
+        foreach (var button in ControlButtons.Children.OfType<Button>())
         {
-            button.Label = Texts.Get("Button_" + button.Tag);
-            ToolTipService.SetToolTip(button, button.Label);
+            Describe(button, Texts.Get("Button_" + button.Tag));
         }
         SizeChanged += (_, _) => Arrange();
         LayoutUpdated += (_, _) => ReportPlace();
@@ -180,7 +179,7 @@ internal sealed partial class AndroidPage : Page
         var isBusy = isAsking || isChanging;
         Open.IsEnabled = OpenInWindow.IsEnabled = Stop.IsEnabled = Restart.IsEnabled = ShowHere.IsEnabled = !isBusy;
         var canTurn = format is { } name && Format.All.First(choice => choice.Name == name).CanTurn;
-        foreach (var button in ControlButtons.Children.OfType<AppBarButton>())
+        foreach (var button in ControlButtons.Children.OfType<Button>())
         {
             button.IsEnabled = isHere && !isChanging && (button != Turn || canTurn);
         }
@@ -669,12 +668,18 @@ internal sealed partial class AndroidPage : Page
     {
         isRecording = time is not null;
         RecordIcon.Glyph = isRecording ? StopGlyph : RecordGlyph;
-        Record.Label = Texts.Get(isRecording ? "StopRecording" : "Button_record");
-        ToolTipService.SetToolTip(Record, Record.Label);
+        Describe(Record, Texts.Get(isRecording ? "StopRecording" : "Button_record"));
         RecordTime.Visibility = isRecording ? Visibility.Visible : Visibility.Collapsed;
         RecordTimeText.Text = time is { } shown
             ? string.Create(CultureInfo.InvariantCulture, $"{(int)shown.TotalMinutes}:{shown.Seconds:00}")
             : "";
+    }
+
+    /// <summary>A button that shows only a picture says its name on demand.</summary>
+    private static void Describe(Button button, string name)
+    {
+        AutomationProperties.SetName(button, name);
+        ToolTipService.SetToolTip(button, name);
     }
 
     private async void OnPress(object sender, RoutedEventArgs e)
