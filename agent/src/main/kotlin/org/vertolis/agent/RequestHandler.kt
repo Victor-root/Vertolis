@@ -27,6 +27,7 @@ class RequestHandler(
 
     init {
         preferences.useFullVolume()
+        preferences.stayAwake()
     }
 
     fun takesTime(request: JSONObject) = request.getString("type") in SLOW_REQUESTS

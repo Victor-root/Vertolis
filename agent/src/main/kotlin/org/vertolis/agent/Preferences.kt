@@ -32,6 +32,12 @@ class Preferences(private val context: Context) {
         for (stream in STREAMS) audio.setStreamVolume(stream, audio.getStreamMaxVolume(stream), 0)
     }
 
+    /** Like the screen of the desktop, which turns itself off, the phone never sleeps nor locks. */
+    fun stayAwake() {
+        Settings.System.putInt(context.contentResolver, Settings.System.SCREEN_OFF_TIMEOUT, Int.MAX_VALUE)
+        Settings.Secure.putInt(context.contentResolver, SCREENSAVER_ENABLED, 0)
+    }
+
     fun useTheme(dark: Boolean) {
         context.getSystemService(UiModeManager::class.java).nightMode =
             if (dark) UiModeManager.MODE_NIGHT_YES else UiModeManager.MODE_NIGHT_NO
@@ -67,6 +73,9 @@ class Preferences(private val context: Context) {
     }
 
     private companion object {
+        /** `Settings.Secure.SCREENSAVER_ENABLED` is not in the public SDK. */
+        const val SCREENSAVER_ENABLED = "screensaver_enabled"
+
         val STREAMS = listOf(
             AudioManager.STREAM_MUSIC,
             AudioManager.STREAM_NOTIFICATION,
