@@ -11,6 +11,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageInstaller.SessionParams
 import android.content.pm.PackageManager
+import android.os.Bundle
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
 import java.io.File
@@ -81,7 +82,13 @@ class AppStore(private val context: Context) {
         File(incoming, UUID.fromString(id).toString()).deleteRecursively()
     }
 
-    fun uninstall(packageName: String) = awaitResult { installer.uninstall(packageName, it) }
+    fun uninstall(packageName: String) = awaitResult { result ->
+        val extras = Bundle().apply {
+            putString("package", packageName)
+            putParcelable("result", result)
+        }
+        context.contentResolver.call(SYSTEM_PROVIDER, "uninstall", null, extras)
+    }
 
     /** The apps that the user installed and can open. */
     fun installed(): JSONArray {

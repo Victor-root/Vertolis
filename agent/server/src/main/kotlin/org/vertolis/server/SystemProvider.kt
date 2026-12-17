@@ -2,9 +2,11 @@ package org.vertolis.server
 
 import android.content.ContentProvider
 import android.content.ContentValues
+import android.content.IntentSender
 import android.database.Cursor
 import android.hardware.display.DisplayManagerInternal
 import android.net.Uri
+import android.os.Binder
 import android.os.Bundle
 import android.os.SystemClock
 import android.system.Os
@@ -30,6 +32,10 @@ class SystemProvider : ContentProvider() {
                 extras.getInt("x"),
                 extras.getInt("y"),
             )
+            "uninstall" -> uninstall(
+                requireNotNull(extras.getString("package")),
+                requireNotNull(extras.getParcelable("result", IntentSender::class.java)),
+            )
             "allow_adb_key" -> allowAdbKey(requireNotNull(extras.getString("key")))
             else -> throw IllegalArgumentException("unknown method $method")
         }
@@ -41,6 +47,16 @@ class SystemProvider : ContentProvider() {
         val displays = LocalServices.getService(DisplayManagerInternal::class.java)
         displays.setDisplayScalingDisabled(display, !scaled)
         displays.setDisplayOffsets(display, x, y)
+    }
+
+    /** Any other caller needs the approval of the user inside Android for an app that it did not install. */
+    private fun uninstall(packageName: String, result: IntentSender) {
+        val caller = Binder.clearCallingIdentity()
+        try {
+            requireNotNull(context).packageManager.packageInstaller.uninstall(packageName, result)
+        } finally {
+            Binder.restoreCallingIdentity(caller)
+        }
     }
 
     /** Replaces the keys that adb accepts. It then asks for a signature, and not only for the public key. */
