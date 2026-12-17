@@ -411,4 +411,28 @@
   <data name="Kilobytes" xml:space="preserve">
     <value>{0} Ko</value>
   </data>
+  <data name="SettingsNetwork" xml:space="preserve">
+    <value>Réseau</value>
+  </data>
+  <data name="SharedNetwork" xml:space="preserve">
+    <value>Réseau d'Android</value>
+  </data>
+  <data name="SharedNetworkHint" xml:space="preserve">
+    <value>Partagé, les appareils du réseau joignent les applications à l'adresse de ce PC, et se découvrent entre eux dès le prochain démarrage d'Android. À réserver aux réseaux de confiance.</value>
+  </data>
+  <data name="SharedNetwork_False" xml:space="preserve">
+    <value>Isolé</value>
+  </data>
+  <data name="SharedNetwork_True" xml:space="preserve">
+    <value>Partagé avec le PC</value>
+  </data>
+  <data name="SettingsDevelopers" xml:space="preserve">
+    <value>Développeurs</value>
+  </data>
+  <data name="Adb" xml:space="preserve">
+    <value>Accès ADB</value>
+  </data>
+  <data name="AdbHint" xml:space="preserve">
+    <value>Android apparaît dans adb et Android Studio sous 127.0.0.1:58526. Seuls les outils de ce compte Windows sont acceptés, avec un contrôle complet des applications et de leurs données.</value>
+  </data>
 </root>

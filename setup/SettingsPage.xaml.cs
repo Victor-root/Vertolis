@@ -49,6 +49,16 @@ internal sealed partial class SettingsPage : Page
             "memory_mib",
             new ChoiceList(MemoryMib.Select(mib => new Choice(mib, Gigabytes(mib))), Saver("memory_mib")),
             Gigabytes);
+
+        AddSection("SettingsNetwork");
+        AddChoice("\uE774", "SharedNetwork", "shared_network",
+        [
+            new Choice(false, Texts.Get("SharedNetwork_False")),
+            new Choice(true, Texts.Get("SharedNetwork_True")),
+        ]);
+
+        AddSection("SettingsDevelopers");
+        AddSwitch("\uE943", "Adb", "adb");
     }
 
     public async void Read()
