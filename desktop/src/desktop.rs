@@ -706,6 +706,8 @@ struct DisplayWindow {
     maximized: bool,
     /// Shown in the main window of Vertolis, see `home`.
     embedded: bool,
+    /// Whether it may be seen there. Windows hides it with the main window, which says nothing of that.
+    revealed: bool,
 }
 
 struct Windows {
@@ -752,9 +754,10 @@ impl Windows {
                 }
             }
             Command::Reveal(display) => {
-                if let Some(entry) = self.displays.get(&display)
+                if let Some(entry) = self.displays.get_mut(&display)
                     && let Some(handle) = entry.handle.map(window)
                 {
+                    entry.revealed = true;
                     match (&self.home, entry.embedded) {
                         (Some(home), true) => home.attach(handle, true),
                         (None, true) => {}
@@ -828,8 +831,8 @@ impl Windows {
                 continue;
             };
             match &self.home {
-                // SAFETY: trivially safe
-                Some(home) => home.attach(handle, appears || unsafe { IsWindowVisible(handle) }.as_bool()),
+                Some(home) if home.is_minimized() => {}
+                Some(home) => home.attach(handle, appears || entry.revealed),
                 // SAFETY: trivially safe
                 None => drop(unsafe { ShowWindow(handle, SW_HIDE) }),
             }
@@ -877,6 +880,7 @@ impl Windows {
             }
             if let Some(entry) = self.displays.get_mut(&display) {
                 entry.app = Some(app);
+                entry.revealed = reveal;
             }
             return Some(handle);
         }
@@ -912,6 +916,7 @@ impl Windows {
         self.save_placement(display);
         if let Some(entry) = self.displays.get_mut(&display) {
             entry.app = None;
+            entry.revealed = false;
             if let Some(handle) = entry.handle {
                 // SAFETY: trivially safe
                 let _ = unsafe { ShowWindow(window(handle), SW_HIDE) };

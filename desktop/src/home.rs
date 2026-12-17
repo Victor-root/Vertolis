@@ -64,6 +64,12 @@ impl Home {
         unsafe { IsWindow(Some(self.host())) }.as_bool()
     }
 
+    /// Windows then hides the windows that it owns, and shows them back with it.
+    pub fn is_minimized(&self) -> bool {
+        // SAFETY: trivially safe
+        unsafe { IsIconic(self.host()) }.as_bool()
+    }
+
     /// Where the main window is on the screen.
     fn corner(&self) -> POINT {
         let mut corner = POINT::default();
