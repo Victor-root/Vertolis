@@ -38,6 +38,8 @@ KERNELSU_APP = "KernelSU_v3.3.2_32767-release.apk"
 KERNELSU_TOOL = "ksud-x86_64-unknown-linux-musl"
 KERNELSU_INIT = "ksuinit-x86_64"
 KERNELSU_MODULE = "lkm-x86_64-android17-6.18_kernelsu.ko"
+# Tells Android that it runs with root access, see hosts.rc.
+ROOT_BOOT_CONFIG = {"vertolis.root": "1"}
 SHA256 = {
     KERNELSU_APP: "6ec8cf9be90b88328e9298702b43be42c1d12f8843c34dddf8de6bee38115790",
     KERNELSU_TOOL: "a9c4fffe1750e13e7f354fa68f59b70ca6c63c3e2c507a6e335fa5658a775b28",
@@ -453,6 +455,8 @@ def customize(partitions, gpu_driver, build_tools, debug, work):
         "app/VertolisServer/VertolisServer.apk": sign(build_tools, SERVER_APK, work / "VertolisServer.apk"),
         f"etc/{ARM_DISKS}": write_arm_disks(vendor / "etc" / DISKS, work),
         ENGINE_KEYS: write_keys(system / GENERIC_KEYS, work / "keyboard.kl"),
+        "etc/init/vertolis-hosts.rc": HERE / "hosts.rc",
+        "etc/vertolis-hosts.sh": HERE / "hosts.sh",
     }
     add_files(vendor, added)
     add_files(odm, added_to_odm)
@@ -583,7 +587,7 @@ def write_boot_files(images, tools, kernelsu, boot_config, work, output):
         run(sys.executable, tools / "unpack_bootimg.py", "--boot_img", image, "--out", work / name)
     shutil.copyfile(work / "boot/kernel", output / "kernel")
     write_ramdisk(work, "init_boot", boot_config, output / "initrd.img")
-    write_ramdisk(work, "init_boot_root", boot_config, output / "initrd-root.img")
+    write_ramdisk(work, "init_boot_root", boot_config | ROOT_BOOT_CONFIG, output / "initrd-root.img")
     shutil.copyfile(kernelsu[KERNELSU_APP], output / "kernelsu.apk")
     shutil.copyfile(HERE / "arm.recipe", output / "arm.recipe")
 
