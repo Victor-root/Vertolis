@@ -19,6 +19,7 @@ use crate::hypervisor;
 use crate::message::Request;
 use crate::paths::Installed;
 use crate::paths::User;
+use crate::resources::Resources;
 use crate::session::Phase;
 use crate::session::Session;
 use crate::settings::Place;
@@ -39,6 +40,7 @@ struct Running {
     host_id: String,
     agent: Agent,
     last_used: Instant,
+    resources: Resources,
 }
 
 /// Starts Android when something needs it and stops it when nothing does.
@@ -116,6 +118,14 @@ impl Android {
             }
             Request::Apps => self.started().await?.agent.apps().await,
             Request::Status => Ok(json!({"running": self.is_running()})),
+            Request::Resources => match &mut self.running {
+                Some(running) => {
+                    let engine = running.engine.id().context("the engine has no process")?;
+                    let data_disk = &self.user.data_disk;
+                    running.resources.measure(engine, &running.agent, data_disk).await
+                }
+                None => Ok(Value::Null),
+            },
             Request::Stop => {
                 self.stop().await?;
                 Ok(Value::Null)
@@ -173,6 +183,7 @@ impl Android {
             host_id,
             agent,
             last_used,
+            resources,
         } = running;
         // Windows accepts the new connection once the old one is closed.
         drop(agent);
@@ -184,6 +195,7 @@ impl Android {
                     host_id,
                     agent,
                     last_used,
+                    resources,
                 });
             }
             Err(e) => {
@@ -253,6 +265,7 @@ impl Android {
             host_id,
             agent,
             last_used: Instant::now(),
+            resources: Resources::default(),
         })
     }
 

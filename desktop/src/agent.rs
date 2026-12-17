@@ -43,6 +43,7 @@ use crate::message;
 use crate::notifications::Notification;
 use crate::notifications::Reaction;
 use crate::preferences::Preferences;
+use crate::resources::Counters;
 use crate::settings::Settings;
 
 const PROTOCOL: u32 = 1;
@@ -268,6 +269,11 @@ impl Agent {
     pub async fn launch(&self, package: &str, display: u32) -> Result<()> {
         self.order(json!({"type": "launch", "package": package, "display": display}))
             .await
+    }
+
+    pub async fn counters(&self) -> Result<Counters> {
+        let counters = self.request(json!({"type": "counters"})).await?;
+        Ok(serde_json::from_value(counters)?)
     }
 
     pub async fn apps(&self) -> Result<Value> {

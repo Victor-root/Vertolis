@@ -156,6 +156,10 @@ impl Engine {
         Ok(self.process.wait().await?)
     }
 
+    pub fn id(&self) -> Option<u32> {
+        self.process.id()
+    }
+
     pub fn has_stopped(&mut self) -> bool {
         !matches!(self.process.try_wait(), Ok(None))
     }

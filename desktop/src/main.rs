@@ -30,6 +30,7 @@ mod placement;
 mod preferences;
 mod registry;
 mod relay;
+mod resources;
 mod screen;
 mod session;
 mod settings;

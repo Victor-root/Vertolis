@@ -81,6 +81,8 @@ pub enum Request {
     /// Replaces some of the settings.
     ChangeSettings(serde_json::Map<String, serde_json::Value>),
     Status,
+    /// What Android costs to this computer right now.
+    Resources,
     Stop,
     /// Stops Android and starts it again, with the phone where it was.
     Restart,

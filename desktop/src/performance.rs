@@ -34,6 +34,7 @@ use windows::Win32::System::Performance::PdhGetFormattedCounterArrayW;
 use windows::Win32::System::Performance::PdhOpenQueryW;
 use windows::Win32::System::ProcessStatus::K32GetProcessMemoryInfo;
 use windows::Win32::System::ProcessStatus::PROCESS_MEMORY_COUNTERS_EX2;
+use windows::Win32::System::Threading::GetProcessTimes;
 use windows::Win32::System::Threading::GetThreadDescription;
 use windows::Win32::System::Threading::GetThreadTimes;
 use windows::Win32::System::Threading::OpenProcess;
@@ -147,7 +148,8 @@ impl Drop for Handle {
     }
 }
 
-fn family(engine: u32) -> Vec<u32> {
+/// The engine and every process that it started.
+pub fn family(engine: u32) -> Vec<u32> {
     let mut members = vec![engine];
     // SAFETY: the structure has the size that it declares and outlives the calls.
     unsafe {
@@ -214,6 +216,17 @@ fn work(thread: u32) -> Option<(String, f64)> {
     }
 }
 
+/// The time that a process has spent working, in seconds.
+pub fn work_of(process: u32) -> Option<f64> {
+    // SAFETY: every structure outlives the call that fills it.
+    unsafe {
+        let process = Handle(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process).ok()?);
+        let [mut created, mut ended, mut kernel, mut user] = [FILETIME::default(); 4];
+        GetProcessTimes(process.0, &mut created, &mut ended, &mut kernel, &mut user).ok()?;
+        Some(seconds(kernel) + seconds(user))
+    }
+}
+
 /// Windows counts by tenths of a microsecond.
 fn seconds(time: FILETIME) -> f64 {
     let ticks = u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime);
@@ -221,7 +234,7 @@ fn seconds(time: FILETIME) -> f64 {
 }
 
 /// The memory of Android belongs to several processes at once, and is counted only where most of it is.
-fn total_memory(processes: &[u32]) -> u64 {
+pub fn total_memory(processes: &[u32]) -> u64 {
     let used: Vec<_> = processes.iter().filter_map(|process| memory(*process)).collect();
     let own: u64 = used.iter().map(|(own, _)| own).sum();
     let shared = used.iter().map(|(_, shared)| *shared).max().unwrap_or_default();
