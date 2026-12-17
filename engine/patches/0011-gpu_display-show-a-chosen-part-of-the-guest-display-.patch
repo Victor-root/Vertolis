@@ -1,0 +1,420 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Victor-root <65600486+Victor-root@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 01:50:03 +0100
+Subject: [PATCH 11/11] gpu_display: show a chosen part of the guest display
+ and keep its proportions
+
+---
+ gpu_display/src/gpu_display_win/surface.rs    |  39 +++++-
+ .../virtual_display_manager.rs                | 112 ++++++++++++++++--
+ .../src/gpu_display_win/window_manager.rs     |  78 +++++++++++-
+ 3 files changed, 206 insertions(+), 23 deletions(-)
+
+diff --git a/gpu_display/src/gpu_display_win/surface.rs b/gpu_display/src/gpu_display_win/surface.rs
+index c9c892e..c4b53c3 100644
+--- a/gpu_display/src/gpu_display_win/surface.rs
++++ b/gpu_display/src/gpu_display_win/surface.rs
+@@ -19,6 +19,7 @@ use base::error;
+ use base::info;
+ use base::warn;
+ use base::Tube;
++use euclid::rect;
+ use euclid::size2;
+ use euclid::Box2D;
+ use euclid::Size2D;
+@@ -33,6 +34,7 @@ use winapi::shared::minwindef::LPARAM;
+ use winapi::shared::minwindef::LRESULT;
+ use winapi::shared::minwindef::TRUE;
+ use winapi::shared::minwindef::WPARAM;
++use winapi::um::winuser::SIZE_MINIMIZED;
+ use winapi::um::winuser::VK_F4;
+ use winapi::um::winuser::VK_MENU;
+ use winapi::um::winuser::WM_CLOSE;
+@@ -40,12 +42,13 @@ use winapi::um::winuser::WM_CLOSE;
+ use super::keyboard_input_manager::KeyboardInputManager;
+ use super::math_util::Size2DCheckedCast;
+ use super::mouse_input_manager::MouseInputManager;
+-use super::virtual_display_manager::UnscaledVirtualDisplayManager as VirtualDisplayManager;
++use super::virtual_display_manager::VirtualDisplayManager;
+ #[cfg(feature = "gfxstream_display")]
+ use super::window::BasicWindow;
+ use super::window::GuiWindow;
+ use super::window::MessagePacket;
+ use super::window_manager::AppWindowManager as WindowManager;
++use super::window_manager::WM_OWNER_SHOW_AREA;
+ use super::window_message_processor::GeneralMessage;
+ use super::window_message_processor::SurfaceResources;
+ use super::window_message_processor::WindowMessage;
+@@ -157,8 +160,7 @@ impl Surface {
+             let (width, height) = display_params.get_virtual_display_size();
+             size2(width, height).checked_cast()
+         };
+-        let virtual_display_manager =
+-            VirtualDisplayManager::new(&initial_host_viewport_size, &virtual_display_size);
++        let virtual_display_manager = VirtualDisplayManager::new(&virtual_display_size);
+         // This will make gfxstream initialize the child window to which it will render.
+         update_virtual_display_projection(
+             host_display.lock(),
+@@ -261,6 +263,18 @@ impl Surface {
+         }
+     }
+ 
++    /// Shows a part of the guest display, or its top left corner as it is if the part is empty.
++    fn show_area(&mut self, window: &GuiWindow, l_param: LPARAM) {
++        let [x, y, width, height] = [0, 16, 32, 48].map(|shift| i32::from((l_param >> shift) as u16));
++        let area = rect(x, y, width, height);
++        self.virtual_display_manager
++            .show_area((!area.is_empty()).then_some(area));
++        match window.get_client_rect() {
++            Ok(client) => self.update_host_viewport_size(window, &client.size),
++            Err(e) => error!("Failed to show another part of the display: {:?}", e),
++        }
++    }
++
+     /// Called once when it is safe to assume all future messages targeting `window` will be
+     /// dispatched to this `Surface`.
+     fn on_message_dispatcher_attached(&mut self, window: &GuiWindow) {
+@@ -275,7 +289,8 @@ impl Surface {
+ 
+     /// Returns whether the message comes from the mouse and needs no other processing.
+     pub fn handle_mouse_message(&mut self, window: &GuiWindow, packet: &MessagePacket) -> bool {
+-        self.window_manager.handle_mouse_message(window, packet)
++        self.window_manager
++            .handle_mouse_message(window, packet, &self.virtual_display_manager)
+     }
+ 
+     /// Called whenever any window message is retrieved. Returns None if `DefWindowProcW()` should
+@@ -310,6 +325,9 @@ impl Surface {
+             WindowMessage::WindowActivate { .. }
+             | WindowMessage::Mouse(_)
+             | WindowMessage::KeyboardFocus => (),
++            WindowMessage::Other(packet) if packet.msg == WM_OWNER_SHOW_AREA => {
++                self.show_area(window, packet.l_param)
++            }
+             WindowMessage::Other(packet) => {
+                 // Request default processing for messages that we don't explicitly handle.
+                 if !self.window_manager.handle_other_message(window, &packet) {
+@@ -353,8 +371,11 @@ impl Surface {
+         window: &GuiWindow,
+         message: WindowPosMessage,
+     ) -> Option<LRESULT> {
+-        self.window_manager
+-            .handle_window_pos_message(window, &message);
++        self.window_manager.handle_window_pos_message(
++            window,
++            &message,
++            self.virtual_display_manager.shown_area(),
++        );
+         match message {
+             WindowPosMessage::WindowPosChanged { .. } => {
+                 // Request default processing, otherwise `WM_SIZE` and `WM_MOVE` won't be sent.
+@@ -363,6 +384,12 @@ impl Surface {
+             }
+             // "An application should return TRUE if it processes this message."
+             WindowPosMessage::WindowSizeChanging { .. } => return Some(TRUE as LRESULT),
++            // Otherwise the picture keeps its size and its place.
++            WindowPosMessage::WindowSizeChanged { w_param, l_param }
++                if w_param != SIZE_MINIMIZED && self.virtual_display_manager.shown_area().is_some() =>
++            {
++                self.on_host_viewport_change(window, l_param)
++            }
+             _ => (),
+         }
+         Some(0)
+diff --git a/gpu_display/src/gpu_display_win/virtual_display_manager.rs b/gpu_display/src/gpu_display_win/virtual_display_manager.rs
+index d2db962..29cc45d 100644
+--- a/gpu_display/src/gpu_display_win/virtual_display_manager.rs
++++ b/gpu_display/src/gpu_display_win/virtual_display_manager.rs
+@@ -4,6 +4,9 @@
+ 
+ use euclid::point2;
+ use euclid::Box2D;
++use euclid::Point2D;
++use euclid::Rect;
++use euclid::Scale;
+ use euclid::Size2D;
+ use euclid::Transform2D;
+ 
+@@ -12,36 +15,123 @@ use super::VirtualDisplaySpace;
+ 
+ type HostWindowSize = Size2D<i32, HostWindowSpace>;
+ type VirtualDisplaySize = Size2D<i32, VirtualDisplaySpace>;
++type VirtualDisplayArea = Rect<i32, VirtualDisplaySpace>;
+ type HostToGuestTransform = Transform2D<f64, HostWindowSpace, VirtualDisplaySpace>;
+ 
+-/// Maps the host window onto the top left corner of the guest display, one pixel to one pixel.
++/// Maps the host window onto the guest display, which is as large as the monitor.
+ ///
+-/// The guest display is as large as the monitor and the guest lays the application out in the area
+-/// that the window shows, so resizing the window never stretches the picture.
+-pub struct UnscaledVirtualDisplayManager {
++/// Without any area to show, the window shows the top left corner of the display, one pixel to one
++/// pixel: the guest lays the application out in the part that the window shows, so resizing the
++/// window never stretches the picture. With one, the window shows exactly this area, as large as
++/// it can without changing its proportions.
++pub struct VirtualDisplayManager {
+     virtual_display_size: VirtualDisplaySize,
++    shown_area: Option<VirtualDisplayArea>,
+     host_to_guest_transform: HostToGuestTransform,
+ }
+ 
+-impl UnscaledVirtualDisplayManager {
+-    pub fn new(
+-        _host_viewport_size: &HostWindowSize,
+-        virtual_display_size: &VirtualDisplaySize,
+-    ) -> Self {
++impl VirtualDisplayManager {
++    pub fn new(virtual_display_size: &VirtualDisplaySize) -> Self {
+         Self {
+             virtual_display_size: *virtual_display_size,
++            shown_area: None,
+             host_to_guest_transform: HostToGuestTransform::identity(),
+         }
+     }
+ 
++    /// Takes effect with the next `update_host_guest_transforms()`.
++    pub fn show_area(&mut self, area: Option<VirtualDisplayArea>) {
++        self.shown_area = area;
++    }
++
++    pub fn shown_area(&self) -> Option<VirtualDisplayArea> {
++        self.shown_area
++    }
++
+     /// Returns the rectangle to show the virtual display in the host window coordinate.
+     pub fn get_virtual_display_projection_box(&self) -> Box2D<i32, HostWindowSpace> {
+-        Box2D::from_origin_and_size(point2(0, 0), self.virtual_display_size.cast_unit())
++        let display = Rect::from_size(self.virtual_display_size.to_f64());
++        match self.host_to_guest_transform.inverse() {
++            Some(guest_to_host) => guest_to_host
++                .outer_transformed_rect(&display)
++                .to_box2d()
++                .round()
++                .cast(),
++            None => Box2D::from_size(self.virtual_display_size.cast_unit()),
++        }
+     }
+ 
+-    pub fn update_host_guest_transforms(&mut self, _host_viewport_size: &HostWindowSize) {}
++    pub fn update_host_guest_transforms(&mut self, host_viewport_size: &HostWindowSize) {
++        self.host_to_guest_transform = match self.shown_area {
++            Some(area) if !area.is_empty() && !host_viewport_size.is_empty() => {
++                let (host, area) = (host_viewport_size.to_f64(), area.to_f64());
++                let scale =
++                    Scale::new((area.width() / host.width).max(area.height() / host.height));
++                let margins = (host * scale - area.size) / 2.0;
++                HostToGuestTransform::scale(scale.0, scale.0)
++                    .then_translate(area.origin.to_vector() - margins.to_vector())
++            }
++            _ => HostToGuestTransform::identity(),
++        };
++    }
+ 
+     pub fn get_host_to_guest_transform(&self) -> &HostToGuestTransform {
+         &self.host_to_guest_transform
+     }
++
++    /// Where a point of the window is in the part of the guest display that the window shows.
++    pub fn to_shown_area(
++        &self,
++        point: Point2D<i32, HostWindowSpace>,
++    ) -> Point2D<i32, VirtualDisplaySpace> {
++        let origin = self.shown_area.map_or(point2(0, 0), |area| area.origin);
++        let guest = self.host_to_guest_transform.transform_point(point.to_f64());
++        guest.floor().cast() - origin.to_vector()
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use euclid::rect;
++    use euclid::size2;
++
++    use super::*;
++
++    fn manager(area: Option<VirtualDisplayArea>, host: HostWindowSize) -> VirtualDisplayManager {
++        let mut manager = VirtualDisplayManager::new(&size2(1920, 1200));
++        manager.show_area(area);
++        manager.update_host_guest_transforms(&host);
++        manager
++    }
++
++    #[test]
++    fn the_top_left_corner_is_shown_as_it_is() {
++        let manager = manager(None, size2(400, 300));
++        assert_eq!(
++            manager.get_virtual_display_projection_box(),
++            Box2D::from_size(size2(1920, 1200))
++        );
++        assert_eq!(manager.to_shown_area(point2(12, 34)), point2(12, 34));
++    }
++
++    #[test]
++    fn an_area_fills_the_window() {
++        let manager = manager(Some(rect(700, 100, 500, 1000)), size2(250, 500));
++        assert_eq!(
++            manager.get_virtual_display_projection_box(),
++            Box2D::new(point2(-350, -50), point2(610, 550))
++        );
++        assert_eq!(manager.to_shown_area(point2(0, 0)), point2(0, 0));
++        assert_eq!(manager.to_shown_area(point2(125, 250)), point2(250, 500));
++    }
++
++    #[test]
++    fn an_area_stays_in_the_middle_of_a_window_that_is_too_wide() {
++        let manager = manager(Some(rect(0, 0, 500, 1000)), size2(1500, 1000));
++        assert_eq!(
++            manager.get_virtual_display_projection_box().min,
++            point2(500, 0)
++        );
++        assert_eq!(manager.to_shown_area(point2(500, 10)), point2(0, 10));
++    }
+ }
+diff --git a/gpu_display/src/gpu_display_win/window_manager.rs b/gpu_display/src/gpu_display_win/window_manager.rs
+index 4f81daf..99a5da4 100644
+--- a/gpu_display/src/gpu_display_win/window_manager.rs
++++ b/gpu_display/src/gpu_display_win/window_manager.rs
+@@ -9,6 +9,8 @@ use anyhow::Result;
+ use base::error;
+ use base::Tube;
+ use euclid::point2;
++use euclid::Rect;
++use euclid::Size2D;
+ use winapi::shared::minwindef::LOWORD;
+ use winapi::shared::minwindef::LPARAM;
+ use winapi::shared::minwindef::UINT;
+@@ -22,10 +24,12 @@ use winapi::um::winuser::*;
+ use super::math_util::Size;
+ use super::math_util::SysRectExtension;
+ use super::surface::DisplayProperties;
++use super::virtual_display_manager::VirtualDisplayManager;
+ use super::window::BasicWindow;
+ use super::window::GuiWindow;
+ use super::window::MessagePacket;
+ use super::window_message_processor::WindowPosMessage;
++use super::VirtualDisplaySpace;
+ 
+ const WINDOW_STYLE: u32 = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
+ 
+@@ -41,7 +45,7 @@ const WM_OWNER_WINDOW_RESIZED: UINT = WM_APP + 1;
+ /// The user wants to close the window, which stays as it is.
+ const WM_OWNER_CLOSE_REQUESTED: UINT = WM_APP + 2;
+ /// The mouse moved, or its buttons changed. `l_param` has 16 bit numbers, from the lowest: the place
+-/// of the pointer in the client area, x and y, then 1, or 0 if it has left the window. The next 16
++/// of the pointer in the part of the display that is shown, x and y, then 1, or 0 if it has left the window. The next 16
+ /// bits of `w_param` hold the buttons and modifier keys as in `WM_MOUSEMOVE`.
+ const WM_OWNER_POINTER: UINT = WM_APP + 3;
+ /// The wheel moved. After the place of the pointer, `l_param` has the signed horizontal and vertical
+@@ -51,6 +55,14 @@ const WM_OWNER_WHEEL: UINT = WM_APP + 4;
+ const WM_OWNER_KEYBOARD_CHANGED: UINT = WM_APP + 5;
+ /// Something typed a UTF-16 unit without any key, `l_param` has it.
+ const WM_OWNER_CHARACTER: UINT = WM_APP + 6;
++/// The user starts or stops moving or resizing the window, `l_param` is 1 or 0.
++const WM_OWNER_RESIZING: UINT = WM_APP + 7;
++
++/// Sent by the owner to the window of a scanout: the part of the guest display to show, as its
++/// place and its size, in 16 bit numbers from the lowest of `l_param`. The window then keeps the
++/// proportions of this part, and the place of the mouse is relative to it. With an empty part, the
++/// window shows the top left corner of the display, one pixel to one pixel.
++pub(crate) const WM_OWNER_SHOW_AREA: UINT = WM_APP + 32;
+ 
+ /// Lets another program manage the window of each guest display.
+ pub(crate) struct AppWindowManager {
+@@ -91,11 +103,30 @@ impl AppWindowManager {
+ 
+     pub fn handle_display_change(&mut self, _window: &GuiWindow) {}
+ 
+-    pub fn handle_window_pos_message(&mut self, window: &GuiWindow, message: &WindowPosMessage) {
+-        if let WindowPosMessage::WindowSizeChanged { w_param, l_param } = message {
+-            if *w_param != SIZE_MINIMIZED {
++    pub fn handle_window_pos_message(
++        &mut self,
++        window: &GuiWindow,
++        message: &WindowPosMessage,
++        shown_area: Option<Rect<i32, VirtualDisplaySpace>>,
++    ) {
++        match message {
++            WindowPosMessage::WindowSizeChanged { w_param, l_param }
++                if *w_param != SIZE_MINIMIZED =>
++            {
+                 self.notify_owner(window, WM_OWNER_WINDOW_RESIZED, *l_param);
+             }
++            WindowPosMessage::WindowSizeChanging { w_param, l_param } => {
++                if let Some(area) = shown_area {
++                    // SAFETY: Windows passes a valid rectangle with this message.
++                    let dragged = unsafe { &mut *(*l_param as *mut RECT) };
++                    if let Err(e) = keep_proportions(window, *w_param, dragged, area.size) {
++                        error!("Failed to keep the proportions of the window: {:?}", e);
++                    }
++                }
++            }
++            WindowPosMessage::EnterSizeMove => self.notify_owner(window, WM_OWNER_RESIZING, 1),
++            WindowPosMessage::ExitSizeMove => self.notify_owner(window, WM_OWNER_RESIZING, 0),
++            _ => {}
+         }
+     }
+ 
+@@ -125,7 +156,12 @@ impl AppWindowManager {
+ 
+     /// Passes the mouse on to the owner, which gives the guest a real mouse instead of a finger.
+     /// Returns whether the message needs no other processing.
+-    pub fn handle_mouse_message(&mut self, window: &GuiWindow, packet: &MessagePacket) -> bool {
++    pub fn handle_mouse_message(
++        &mut self,
++        window: &GuiWindow,
++        packet: &MessagePacket,
++        display: &VirtualDisplayManager,
++    ) -> bool {
+         let keys = LOWORD(packet.w_param as u32);
+         let place = point2(GET_X_LPARAM(packet.l_param), GET_Y_LPARAM(packet.l_param));
+         match packet.msg {
+@@ -152,7 +188,10 @@ impl AppWindowManager {
+                     WM_MOUSEWHEEL => (0, delta),
+                     _ => (delta, 0),
+                 };
+-                match window.screen_to_client(place) {
++                match window
++                    .screen_to_client(place)
++                    .map(|place| display.to_shown_area(place))
++                {
+                     Ok(place) => self.notify_owner_of_pointer(
+                         window,
+                         WM_OWNER_WHEEL,
+@@ -165,6 +204,7 @@ impl AppWindowManager {
+             }
+             _ => return false,
+         }
++        let place = display.to_shown_area(place);
+         self.notify_owner_of_pointer(
+             window,
+             WM_OWNER_POINTER,
+@@ -216,3 +256,29 @@ impl AppWindowManager {
+         }
+     }
+ }
++
++/// Adjusts the rectangle of a window that the user drags by an edge or a corner, so that its client
++/// area has the proportions of `shown`.
++fn keep_proportions(
++    window: &GuiWindow,
++    edge: WPARAM,
++    dragged: &mut RECT,
++    shown: Size2D<i32, VirtualDisplaySpace>,
++) -> Result<()> {
++    let frame = window.get_window_rect()?.size - window.get_client_rect()?.size;
++    let ratio = f64::from(shown.width) / f64::from(shown.height);
++    let edge = edge as u32;
++    if matches!(edge, WMSZ_TOP | WMSZ_BOTTOM) {
++        let height = dragged.bottom - dragged.top - frame.height;
++        dragged.right = dragged.left + frame.width + (f64::from(height) * ratio).round() as i32;
++    } else {
++        let width = dragged.right - dragged.left - frame.width;
++        let height = frame.height + (f64::from(width) / ratio).round() as i32;
++        if matches!(edge, WMSZ_TOPLEFT | WMSZ_TOPRIGHT) {
++            dragged.top = dragged.bottom - height;
++        } else {
++            dragged.bottom = dragged.top + height;
++        }
++    }
++    Ok(())
++}
