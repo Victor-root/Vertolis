@@ -7,6 +7,7 @@ use anyhow::Result;
 use log::Level;
 use serde_json::Map;
 use serde_json::Value;
+use serde_json::json;
 use tokio::net::windows::named_pipe::NamedPipeServer;
 use tokio::net::windows::named_pipe::ServerOptions;
 use tokio::sync::Mutex;
@@ -173,6 +174,9 @@ async fn answer(
         Request::Overview => return Ok(keeper.session.overview().await),
         Request::Home { place } => keeper.session.set_home(place),
         Request::Press { button } => keeper.session.press(button).await?,
+        Request::Screenshot => return Ok(json!({"path": keeper.session.screenshot().await?})),
+        Request::StartRecording => keeper.session.start_recording().await?,
+        Request::StopRecording => return Ok(json!({"path": keeper.session.stop_recording().await?})),
         Request::ChangeApp { package, change } => {
             keeper.session.library().lock().await.change(&package, change)?;
         }

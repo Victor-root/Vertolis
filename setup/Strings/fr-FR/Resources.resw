@@ -582,4 +582,28 @@
   <data name="Button_power" xml:space="preserve">
     <value>Bouton marche/arrêt</value>
   </data>
+  <data name="Button_screenshot" xml:space="preserve">
+    <value>Capture d'écran</value>
+  </data>
+  <data name="Button_record" xml:space="preserve">
+    <value>Enregistrer l'écran</value>
+  </data>
+  <data name="StopRecording" xml:space="preserve">
+    <value>Arrêter l'enregistrement</value>
+  </data>
+  <data name="ScreenshotSaved" xml:space="preserve">
+    <value>Capture d'écran enregistrée</value>
+  </data>
+  <data name="ScreenshotSavedDetails" xml:space="preserve">
+    <value>Copiée dans le presse-papiers et enregistrée dans Images › Vertolis.</value>
+  </data>
+  <data name="VideoSaved" xml:space="preserve">
+    <value>Vidéo enregistrée</value>
+  </data>
+  <data name="VideoSavedDetails" xml:space="preserve">
+    <value>Enregistrée dans Vidéos › Vertolis.</value>
+  </data>
+  <data name="ShowInFolder" xml:space="preserve">
+    <value>Afficher dans le dossier</value>
+  </data>
 </root>

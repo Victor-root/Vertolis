@@ -22,6 +22,7 @@ class RequestHandler(
     private val manager = AppManager(context)
     private val adb = Adb(context)
     private val battery = Battery(context)
+    private val capture = Capture(context)
     val clipboard = Clipboard(context)
 
     init {
@@ -59,6 +60,9 @@ class RequestHandler(
                 )
             }
             "press" -> done { Input.press(request.getInt("display"), request.getString("button")) }
+            "screenshot" -> done { capture.screenshot(request.getInt("port")) }
+            "start_recording" -> done { capture.startRecording() }
+            "stop_recording" -> done { capture.stopRecording(request.getInt("port")) }
             "hide_phone" -> done { windows.hidePhone() }
             "go_home" -> done { windows.goHome() }
             "ping" -> JSONObject()
@@ -173,7 +177,7 @@ class RequestHandler(
     private companion object {
         val SLOW_REQUESTS = setOf(
             "receive", "install", "discard", "uninstall", "resize", "details", "allow", "clear_cache", "clear_data",
-            "hide_phone", "save_file",
+            "hide_phone", "save_file", "screenshot", "stop_recording",
         )
     }
 }

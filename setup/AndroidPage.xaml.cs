@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Numerics;
 using System.Text.Json.Nodes;
 using Microsoft.UI.Xaml;
@@ -5,6 +6,9 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Storage;
+using Windows.Storage.Streams;
 using Windows.UI;
 using Microsoft.UI.Xaml.Media.Animation;
 
@@ -34,6 +38,8 @@ internal sealed partial class AndroidPage : Page
     private const double IconSize = 44;
     private const string OtherWindowGlyph = "\uE8A7";
     private const string ReadyGlyph = "\uE8EA";
+    private const string RecordGlyph = "\uE7C8";
+    private const string StopGlyph = "\uE71A";
     private static readonly Duration Change = new(TimeSpan.FromMilliseconds(250));
     private static readonly TimeSpan ReportPause = TimeSpan.FromMilliseconds(20);
     private static readonly Brush ScreenOff = new SolidColorBrush(Microsoft.UI.Colors.Black);
@@ -46,6 +52,7 @@ internal sealed partial class AndroidPage : Page
     private readonly Dictionary<string, BitmapImage> frames = [];
     /// <summary>The picture over the screen, if any.</summary>
     private string? cover;
+    private bool isRecording;
     private readonly Brush frameColor;
 
     private readonly Dictionary<string, FormatCard> cards = [];
@@ -97,7 +104,7 @@ internal sealed partial class AndroidPage : Page
         ToolTipService.SetToolTip(OpenInWindow, Texts.Get("OpenInWindow"));
         ShowHere.Content = Texts.Get("ShowHere");
         Controls.Height = ControlsHeight;
-        Controls.Margin = new Thickness(0, ControlsGap, 0, 0);
+        ControlsRow.Margin = new Thickness(0, ControlsGap, 0, 0);
         foreach (var button in ControlButtons.Children.OfType<AppBarButton>())
         {
             button.Label = Texts.Get("Button_" + button.Tag);
@@ -169,6 +176,7 @@ internal sealed partial class AndroidPage : Page
         {
             button.IsEnabled = isHere && !isChanging;
         }
+        ShowRecording(overview.Recording);
         Open.Content = Texts.Get(overview.IsRunning ? "ShowHere" : "OpenAndroid");
         Activity.IsActive = isChanging;
         Activity.Visibility = isChanging ? Visibility.Visible : Visibility.Collapsed;
@@ -545,6 +553,65 @@ internal sealed partial class AndroidPage : Page
     private void OnStop(object sender, RoutedEventArgs e) => Ask(new JsonObject { ["type"] = "stop" });
 
     private void OnRestart(object sender, RoutedEventArgs e) => Ask(new JsonObject { ["type"] = "restart" });
+
+    private async void OnScreenshot(object sender, RoutedEventArgs e)
+    {
+        Screenshot.IsEnabled = false;
+        try
+        {
+            var path = await AskForFileAsync("screenshot");
+            var package = new DataPackage();
+            package.SetBitmap(RandomAccessStreamReference.CreateFromFile(await StorageFile.GetFileFromPathAsync(path)));
+            Clipboard.SetContent(package);
+            SavedNotice.Show(path, Texts.Get("ScreenshotSaved"), Texts.Get("ScreenshotSavedDetails"), isPicture: true);
+        }
+        catch (Exception failure)
+        {
+            ShowFailure(failure);
+        }
+        Screenshot.IsEnabled = true;
+    }
+
+    private async void OnRecord(object sender, RoutedEventArgs e)
+    {
+        Record.IsEnabled = false;
+        try
+        {
+            if (isRecording)
+            {
+                ShowRecording(null);
+                var path = await AskForFileAsync("stop_recording");
+                SavedNotice.Show(path, Texts.Get("VideoSaved"), Texts.Get("VideoSavedDetails"), isPicture: false);
+            }
+            else
+            {
+                await BackgroundProgram.AskAsync(new JsonObject { ["type"] = "start_recording" });
+                ShowRecording(TimeSpan.Zero);
+            }
+        }
+        catch (Exception failure)
+        {
+            ShowFailure(failure);
+        }
+        Record.IsEnabled = true;
+    }
+
+    /// <summary>Returns the path of the file that the background program made.</summary>
+    private static async Task<string> AskForFileAsync(string type) =>
+        (string)(await BackgroundProgram.AskAsync(new JsonObject { ["type"] = type }))!["path"]!;
+
+    /// <summary>The button turns into a stop button while the phone is recorded, and the time shows beside it.</summary>
+    private void ShowRecording(TimeSpan? time)
+    {
+        isRecording = time is not null;
+        RecordIcon.Glyph = isRecording ? StopGlyph : RecordGlyph;
+        Record.Label = Texts.Get(isRecording ? "StopRecording" : "Button_record");
+        ToolTipService.SetToolTip(Record, Record.Label);
+        RecordTime.Visibility = isRecording ? Visibility.Visible : Visibility.Collapsed;
+        RecordTimeText.Text = time is { } shown
+            ? string.Create(CultureInfo.InvariantCulture, $"{(int)shown.TotalMinutes}:{shown.Seconds:00}")
+            : "";
+    }
 
     private async void OnPress(object sender, RoutedEventArgs e)
     {

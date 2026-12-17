@@ -103,6 +103,9 @@ Name: "{autoprograms}\Vertolis"; Filename: "{app}\setup\VertolisSetup.exe"
 [Registry]
 Root: HKCU; Subkey: "{#State}"; ValueType: string; ValueName: "Version"; ValueData: "{#Version}"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "{#State}"; ValueType: dword; ValueName: "CommitDate"; ValueData: "{#Date}"
+; The name and the icon of the notifications of Vertolis itself.
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\Vertolis"; ValueType: string; ValueName: "DisplayName"; ValueData: "Vertolis"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\Vertolis"; ValueType: string; ValueName: "IconUri"; ValueData: "{app}\setup\Assets\Vertolis.ico"
 
 [Run]
 Filename: "{app}\setup\VertolisSetup.exe"; Description: "{cm:OpenVertolis}"; Flags: postinstall nowait skipifsilent

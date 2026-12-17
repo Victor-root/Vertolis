@@ -371,6 +371,20 @@ impl Agent {
             .map(drop)
     }
 
+    /// Writes a picture of the whole phone, in PNG.
+    pub async fn screenshot(&self, path: &Path) -> Result<()> {
+        self.fetch_file(json!({"type": "screenshot"}), path).await
+    }
+
+    pub async fn start_recording(&self) -> Result<()> {
+        self.order(json!({"type": "start_recording"})).await
+    }
+
+    /// Writes the video of the whole phone since the recording started, in MP4.
+    pub async fn stop_recording(&self, path: &Path) -> Result<()> {
+        self.fetch_file(json!({"type": "stop_recording"}), path).await
+    }
+
     /// Shows a short message over the app in front.
     pub async fn say(&self, text: &str) -> Result<()> {
         self.tell(json!({"type": "say", "text": text})).await
@@ -407,6 +421,37 @@ impl Agent {
             result = transfer => result,
             answer = self.request_within(WORK_TIMEOUT, request) => answer,
         }
+    }
+
+    /// Writes a file that Android sends on a connection of its own, and answers once it is sent.
+    async fn fetch_file(&self, mut request: Value, path: &Path) -> Result<()> {
+        let port = self.next_port();
+        let mut pipe = listen(&self.host_id, port)?;
+        request["port"] = port.into();
+        let mut file = File::create(path).await?;
+        let transfer = async {
+            pipe.connect().await?;
+            tokio::io::copy(&mut pipe, &mut file).await?;
+            file.flush().await?;
+            anyhow::Ok(())
+        };
+        let answer = self.request_within(WORK_TIMEOUT, request);
+        tokio::pin!(transfer, answer);
+        // Android answers once it has sent everything, unless it fails before it connects.
+        let fetched = tokio::select! {
+            sent = &mut transfer => match sent {
+                Ok(()) => answer.await.map(drop),
+                Err(error) => Err(error),
+            },
+            answered = &mut answer => match answered {
+                Ok(_) => transfer.await,
+                Err(error) => Err(error),
+            },
+        };
+        if fetched.is_err() {
+            let _ = tokio::fs::remove_file(path).await;
+        }
+        fetched
     }
 
     /// Opens a connection to a port of Android itself.

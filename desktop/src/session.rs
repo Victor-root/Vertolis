@@ -3,6 +3,7 @@
 use std::cell::Cell;
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::Path;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
@@ -52,6 +53,7 @@ use crate::preferences::Preferences;
 use crate::settings::Settings;
 use crate::shell;
 use crate::text::Text;
+use windows::Win32::System::SystemInformation::GetLocalTime;
 
 const MAIN_DISPLAY: u32 = 0;
 /// Dots per inch at a scale of 100 %.
@@ -90,6 +92,8 @@ pub struct Session {
     adb: RefCell<Option<Adb>>,
     notifications: RefCell<Notifications>,
     ports: Mutex<SharedPorts>,
+    /// Since when the phone is recorded, if it is.
+    recording: Cell<Option<Instant>>,
 }
 
 #[derive(Default)]
@@ -144,6 +148,7 @@ impl Session {
             adb: RefCell::default(),
             notifications: RefCell::new(notifications),
             ports: Mutex::default(),
+            recording: Cell::default(),
         }
     }
 
@@ -181,6 +186,7 @@ impl Session {
             "phone": self.has_phone(),
             "home": self.read(MAIN_DISPLAY, |known| known.at_home),
             "front": front,
+            "recording": self.recording.get().filter(|_| is_running).map(|since| since.elapsed().as_secs()),
             "apps": self.library.lock().await.overview(),
         })
     }
@@ -204,6 +210,7 @@ impl Session {
         log::info!("Android follows {preferences:?}");
         // From now on, changes of the settings go to the agent.
         self.state.borrow_mut().agent = Some(agent.clone());
+        self.recording.set(None);
         agent.configure(&preferences).await?;
         agent.use_settings(settings).await?;
         self.use_adb(settings.adb, &agent).await;
@@ -327,6 +334,29 @@ impl Session {
 
     pub async fn press(&self, button: Button) -> Result<()> {
         self.agent()?.press(MAIN_DISPLAY, button).await
+    }
+
+    /// Returns where the picture of the phone is.
+    pub async fn screenshot(&self) -> Result<PathBuf> {
+        let path = capture_file(&shell::pictures()?, "png")?;
+        self.agent()?.screenshot(&path).await?;
+        log::info!("screenshot of the phone in {}", path.display());
+        Ok(path)
+    }
+
+    pub async fn start_recording(&self) -> Result<()> {
+        self.agent()?.start_recording().await?;
+        self.recording.set(Some(Instant::now()));
+        Ok(())
+    }
+
+    /// Returns where the video of the phone is.
+    pub async fn stop_recording(&self) -> Result<PathBuf> {
+        self.recording.set(None);
+        let path = capture_file(&shell::videos()?, "mp4")?;
+        self.agent()?.stop_recording(&path).await?;
+        log::info!("video of the phone in {}", path.display());
+        Ok(path)
     }
 
     /// Where the main window keeps room for the phone, or none while it does not show it.
@@ -823,6 +853,19 @@ impl Session {
 
 /// Drops the sizes that the window no longer has and the places that the mouse has already left, so
 /// that Android never lags behind.
+/// A new file in a folder of Vertolis inside this one, named after the moment.
+fn capture_file(folder: &Path, extension: &str) -> Result<PathBuf> {
+    let folder = folder.join("Vertolis");
+    std::fs::create_dir_all(&folder)?;
+    // SAFETY: trivially safe.
+    let now = unsafe { GetLocalTime() };
+    let name = format!(
+        "Android_{:04}{:02}{:02}_{:02}{:02}{:02}.{extension}",
+        now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond
+    );
+    Ok(folder.join(name))
+}
+
 fn latest(events: Vec<Event>) -> Vec<Event> {
     let mut kept: Vec<Event> = Vec::new();
     for event in events {

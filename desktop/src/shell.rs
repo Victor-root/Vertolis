@@ -22,7 +22,9 @@ use windows::Win32::System::Registry::REG_SZ;
 use windows::Win32::System::Registry::RegDeleteKeyValueW;
 use windows::Win32::System::Registry::RegDeleteTreeW;
 use windows::Win32::System::Registry::RegSetKeyValueW;
+use windows::Win32::UI::Shell::FOLDERID_Pictures;
 use windows::Win32::UI::Shell::FOLDERID_Programs;
+use windows::Win32::UI::Shell::FOLDERID_Videos;
 use windows::Win32::UI::Shell::IShellLinkW;
 use windows::Win32::UI::Shell::KNOWN_FOLDER_FLAG;
 use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
@@ -38,6 +40,7 @@ use windows::Win32::UI::WindowsAndMessaging::MB_ICONERROR;
 use windows::Win32::UI::WindowsAndMessaging::MB_SETFOREGROUND;
 use windows::Win32::UI::WindowsAndMessaging::MessageBoxW;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows::core::GUID;
 use windows::core::HSTRING;
 use windows::core::Interface;
 use windows::core::PCWSTR;
@@ -103,12 +106,24 @@ pub fn open_link(link: &str) {
 }
 
 pub fn start_menu() -> Result<PathBuf> {
+    known_folder(&FOLDERID_Programs)
+}
+
+pub fn pictures() -> Result<PathBuf> {
+    known_folder(&FOLDERID_Pictures)
+}
+
+pub fn videos() -> Result<PathBuf> {
+    known_folder(&FOLDERID_Videos)
+}
+
+fn known_folder(id: &GUID) -> Result<PathBuf> {
     // SAFETY: the string is read and then freed as documented.
     unsafe {
-        let path = SHGetKnownFolderPath(&FOLDERID_Programs, KNOWN_FOLDER_FLAG(0), None)?;
-        let menu = path.to_string();
+        let path = SHGetKnownFolderPath(id, KNOWN_FOLDER_FLAG(0), None)?;
+        let folder = path.to_string();
         CoTaskMemFree(Some(path.0.cast()));
-        Ok(menu?.into())
+        Ok(folder?.into())
     }
 }
 

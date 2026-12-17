@@ -582,4 +582,28 @@
   <data name="Button_power" xml:space="preserve">
     <value>Power button</value>
   </data>
+  <data name="Button_screenshot" xml:space="preserve">
+    <value>Screenshot</value>
+  </data>
+  <data name="Button_record" xml:space="preserve">
+    <value>Record the screen</value>
+  </data>
+  <data name="StopRecording" xml:space="preserve">
+    <value>Stop recording</value>
+  </data>
+  <data name="ScreenshotSaved" xml:space="preserve">
+    <value>Screenshot saved</value>
+  </data>
+  <data name="ScreenshotSavedDetails" xml:space="preserve">
+    <value>Copied to the clipboard and saved in Pictures › Vertolis.</value>
+  </data>
+  <data name="VideoSaved" xml:space="preserve">
+    <value>Video saved</value>
+  </data>
+  <data name="VideoSavedDetails" xml:space="preserve">
+    <value>Saved in Videos › Vertolis.</value>
+  </data>
+  <data name="ShowInFolder" xml:space="preserve">
+    <value>Show in folder</value>
+  </data>
 </root>

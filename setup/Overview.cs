@@ -11,6 +11,7 @@ internal sealed record Overview(
     bool IsPhoneOpen,
     bool IsPhoneHere,
     string? Front,
+    TimeSpan? Recording,
     IReadOnlyList<InstalledApp> Apps)
 {
     public static async Task<Overview> ReadAsync()
@@ -25,6 +26,7 @@ internal sealed record Overview(
             (bool)answer["phone"]!,
             (bool?)answer["home"] ?? false,
             (string?)answer["front"],
+            (long?)answer["recording"] is { } seconds ? TimeSpan.FromSeconds(seconds) : null,
             [.. answer["apps"]!.AsArray().Select(app => InstalledApp.From(app!))]);
     }
 }

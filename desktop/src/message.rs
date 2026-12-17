@@ -90,6 +90,11 @@ pub enum Request {
     Press {
         button: Button,
     },
+    /// Answered by the path of the picture.
+    Screenshot,
+    StartRecording,
+    /// Answered by the path of the video.
+    StopRecording,
 }
 
 /// The buttons of a phone, which the main window draws under it instead of Android.
