@@ -13,6 +13,7 @@ BEGIN
         BLOCK "040904b0"
         BEGIN
             VALUE "FileDescription", "Vertolis (Android)"
+            VALUE "FileVersion", "0.1.0"
             VALUE "ProductName", "Vertolis"
             VALUE "ProductVersion", "0.1.0"
         END
