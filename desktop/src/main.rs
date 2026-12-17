@@ -7,6 +7,7 @@ mod agent;
 mod android;
 mod app;
 mod background;
+mod battery;
 mod client;
 mod clipboard;
 mod desktop;

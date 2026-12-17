@@ -20,6 +20,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::mpsc::unbounded_channel;
 use tokio::sync::oneshot;
+use windows::Win32::Foundation::HANDLE;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Foundation::LPARAM;
 use windows::Win32::Foundation::LRESULT;
@@ -38,6 +39,8 @@ use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_RelaunchCommand;
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_RelaunchDisplayNameResource;
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_RelaunchIconResource;
 use windows::Win32::System::DataExchange::AddClipboardFormatListener;
+use windows::Win32::System::Power::RegisterPowerSettingNotification;
+use windows::Win32::System::SystemServices::GUID_BATTERY_PERCENTAGE_REMAINING;
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Shutdown::ShutdownBlockReasonCreate;
@@ -182,6 +185,8 @@ pub enum Event {
     /// Text that no key typed, such as an emoji.
     Text(String),
     PreferencesChanged,
+    /// The battery of the computer charges, or its level changed.
+    PowerChanged,
     /// There is a new text to paste in the app.
     Copied(Copied),
     FilesDropped(Vec<PathBuf>),
@@ -511,6 +516,12 @@ impl WindowThread {
                 }
             }
             WM_CLIPBOARDUPDATE => self.share_clipboard(owner),
+            WM_POWERBROADCAST => {
+                if matches!(wparam.0 as u32, PBT_APMPOWERSTATUSCHANGE | PBT_POWERSETTINGCHANGE) {
+                    let _ = self.events.send(Event::PowerChanged);
+                }
+                return Some(LRESULT(1));
+            }
             WM_COPYDATA => {
                 // SAFETY: Windows passes a structure that is valid during the call, and its content too.
                 let names = unsafe {
@@ -683,6 +694,12 @@ fn create_owner() -> Result<isize> {
         )?;
         // Without it, Android only gets what was copied before the user came to it.
         let _ = AddClipboardFormatListener(owner);
+        // Windows otherwise only tells when the computer starts or stops charging.
+        let _ = RegisterPowerSettingNotification(
+            HANDLE(owner.0),
+            &GUID_BATTERY_PERCENTAGE_REMAINING,
+            DEVICE_NOTIFY_WINDOW_HANDLE,
+        );
         Ok(owner.0 as isize)
     }
 }

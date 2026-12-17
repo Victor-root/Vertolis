@@ -481,7 +481,7 @@
     <value>Simulated battery</value>
   </data>
   <data name="SimulatedBatteryHint" xml:space="preserve">
-    <value>Android shows the level and the charge chosen below instead of its own, to check how an app reacts. Applies at once.</value>
+    <value>Android shows the level and the charge chosen below instead of those of the computer, to check how an app reacts. Applies at once.</value>
   </data>
   <data name="BatteryLevel" xml:space="preserve">
     <value>Battery level</value>

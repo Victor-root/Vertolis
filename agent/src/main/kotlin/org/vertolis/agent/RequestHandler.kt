@@ -82,8 +82,8 @@ class RequestHandler(
                 sharing.enable(request.getBoolean("shared_network"))
                 clipboard.isEnabled = request.getBoolean("shared_clipboard")
                 NotificationRelay.enable(context, request.getBoolean("notifications"))
-                battery.simulate(request.optJSONObject("simulated_battery"))
             }
+            "battery" -> done { battery.show(request.getJSONObject("battery")) }
             "clipboard" -> done { clipboard.receive(request.getString("text"), request.getBoolean("secret")) }
             "open_notification" -> done { NotificationRelay.open(request.getString("key")) }
             "dismiss_notification" -> done { NotificationRelay.dismiss(request.getString("key")) }

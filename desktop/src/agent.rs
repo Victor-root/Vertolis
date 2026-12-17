@@ -33,6 +33,7 @@ use tokio::task::spawn_local;
 use tokio::time::timeout;
 
 use crate::app::App;
+use crate::battery::Battery;
 use crate::clipboard::Copied;
 use crate::desktop::Area;
 use crate::desktop::Pointer;
@@ -255,9 +256,12 @@ impl Agent {
             "shared_network": settings.shared_network,
             "shared_clipboard": settings.shared_clipboard,
             "notifications": settings.notifications,
-            "simulated_battery": settings.simulated_battery,
         }))
         .await
+    }
+
+    pub async fn show_battery(&self, battery: Battery) -> Result<()> {
+        self.order(json!({"type": "battery", "battery": battery})).await
     }
 
     /// Fails if the app cannot be opened.

@@ -26,6 +26,7 @@ use crate::agent::News;
 use crate::agent::WindowContent;
 use crate::android::Android;
 use crate::app::App;
+use crate::battery::Battery;
 use crate::desktop::Area;
 use crate::desktop::Desktop;
 use crate::desktop::Event;
@@ -93,6 +94,8 @@ pub struct Session {
     /// Whether the user turned the phone sideways.
     phone_turned: Cell<bool>,
     window_size: Cell<WindowSize>,
+    /// Shown instead of the battery of the computer.
+    simulated_battery: Cell<Option<Battery>>,
     adb: RefCell<Option<Adb>>,
     notifications: RefCell<Notifications>,
     ports: Mutex<SharedPorts>,
@@ -156,6 +159,7 @@ impl Session {
             phone_format: Cell::new(settings.phone_format),
             phone_turned: Cell::default(),
             window_size: Cell::new(settings.window_size),
+            simulated_battery: Cell::new(settings.simulated_battery),
             adb: RefCell::default(),
             notifications: RefCell::new(notifications),
             ports: Mutex::default(),
@@ -226,6 +230,7 @@ impl Session {
         self.recording.set(None);
         agent.configure(&preferences).await?;
         agent.use_settings(settings).await?;
+        self.show_battery(&agent).await?;
         self.use_adb(settings.adb, &agent).await;
         if let Some(layout) = self.keyboard.get() {
             agent.use_keyboard(&Keymap::of(layout)).await?;
@@ -767,11 +772,13 @@ impl Session {
     pub async fn use_settings(&self, settings: &Settings) -> Result<()> {
         let has_other_format = self.phone_format.replace(settings.phone_format) != settings.phone_format;
         self.window_size.set(settings.window_size);
+        self.simulated_battery.set(settings.simulated_battery);
         self.desktop.share_clipboard(settings.shared_clipboard);
         let Ok(agent) = self.agent() else {
             return Ok(());
         };
         agent.use_settings(settings).await?;
+        self.show_battery(&agent).await?;
         self.use_adb(settings.adb, &agent).await;
         match self.has_phone() && has_other_format {
             true => {
@@ -780,6 +787,12 @@ impl Session {
             }
             false => Ok(()),
         }
+    }
+
+    async fn show_battery(&self, agent: &Agent) -> Result<()> {
+        agent
+            .show_battery(self.simulated_battery.get().unwrap_or_else(Battery::of_computer))
+            .await
     }
 
     /// What the user already sees needs no notification.
@@ -914,6 +927,7 @@ impl Session {
             Event::KeyboardChanged(layout) => agent.use_keyboard(&Keymap::of(layout)).await?,
             Event::Text(text) => agent.type_text(&text).await?,
             Event::PreferencesChanged => agent.configure(&Preferences::current()).await?,
+            Event::PowerChanged => self.show_battery(&agent).await?,
             Event::Copied(copied) => agent.copy(&copied).await?,
             Event::FilesDropped(files) => {
                 let session = self.clone();
