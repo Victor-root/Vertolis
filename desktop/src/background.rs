@@ -171,6 +171,7 @@ async fn answer(
         Request::DownloadTranslator => keeper.translator.download(client).await?,
         Request::ChangeSettings(changes) => keeper.change(changes).await?,
         Request::Overview => return Ok(keeper.session.overview().await),
+        Request::Home { place } => keeper.session.set_home(place),
         Request::ChangeApp { package, change } => {
             keeper.session.library().lock().await.change(&package, change)?;
         }

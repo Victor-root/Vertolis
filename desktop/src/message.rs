@@ -13,6 +13,7 @@ use tokio::io::AsyncReadExt;
 use tokio::io::AsyncWrite;
 use tokio::io::AsyncWriteExt;
 
+use crate::home::Home;
 use crate::journal::Wanted;
 use crate::library::AppChange;
 use crate::settings::Place;
@@ -27,8 +28,15 @@ pub enum Request {
         package: String,
         place: Place,
     },
-    /// Opens the window with the whole phone.
-    OpenPhone,
+    /// Opens the whole phone, in the main window when it has room for it.
+    OpenPhone {
+        #[serde(default)]
+        at_home: bool,
+    },
+    /// Where the main window keeps room for the phone, or none while it does not show it.
+    Home {
+        place: Option<Home>,
+    },
     ClosePhone,
     /// Answered by several replies, see `Reply`.
     Install {

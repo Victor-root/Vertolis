@@ -62,6 +62,9 @@ use crate::clipboard;
 use crate::clipboard::Copied;
 use crate::format::Format;
 use crate::format::fit;
+use crate::home;
+use crate::home::Follower;
+use crate::home::Home;
 use crate::keyboard::layout_of;
 use crate::placement::Placement;
 use crate::placement::Placements;
@@ -184,6 +187,8 @@ pub enum Event {
     FilesDropped(Vec<PathBuf>),
     /// Windows is closing and waits for `Desktop::ready_to_end`.
     SessionEnding,
+    /// The main window of Vertolis is gone, with the place of the phone.
+    HomeGone,
 }
 
 /// Shows the window of an app until the app takes its place.
@@ -236,6 +241,9 @@ enum Command {
     Wait(Presentation, Arc<AtomicBool>),
     StopWaiting,
     Forget,
+    SetHome(Option<Home>),
+    /// Whether the window of the display shows in the main window of Vertolis.
+    Embed(u32, bool),
 }
 
 pub struct Desktop {
@@ -268,6 +276,8 @@ impl Desktop {
                         placements,
                         displays: HashMap::new(),
                         waiting: None,
+                        home: None,
+                        follower: None,
                     }),
                 };
                 thread.run(&started_sender);
@@ -316,6 +326,16 @@ impl Desktop {
 
     pub fn hide(&self, display: u32) {
         self.send(Command::Hide(display));
+    }
+
+    /// Where the main window keeps room for the phone, or none while it does not show it.
+    pub fn set_home(&self, home: Option<Home>) {
+        self.send(Command::SetHome(home));
+    }
+
+    /// Takes effect the next time that the window is shown.
+    pub fn embed(&self, display: u32, embedded: bool) {
+        self.send(Command::Embed(display, embedded));
     }
 
     /// Must be called before the engine stops, its windows go with it.
@@ -558,6 +578,23 @@ impl WindowThread {
         }
     }
 
+    fn follow_home(&self, event: u32, changed: HWND) {
+        let Ok(mut windows) = self.windows.try_borrow_mut() else {
+            return;
+        };
+        if windows.home.map(|home| home.window) != Some(changed.0 as isize) {
+            return;
+        }
+        match event {
+            EVENT_OBJECT_LOCATIONCHANGE => windows.follow_home(),
+            EVENT_OBJECT_DESTROY | EVENT_OBJECT_HIDE => {
+                windows.set_home(None);
+                let _ = self.events.send(Event::HomeGone);
+            }
+            _ => {}
+        }
+    }
+
     fn follow_foreground(&self, front: HWND) {
         let Ok(windows) = self.windows.try_borrow() else {
             return;
@@ -585,6 +622,25 @@ extern "system" fn foreground_changed(
     THREAD.with_borrow(|thread| {
         if let Some(thread) = thread {
             thread.follow_foreground(window);
+        }
+    });
+}
+
+extern "system" fn home_changed(
+    _hook: HWINEVENTHOOK,
+    event: u32,
+    window: HWND,
+    object: i32,
+    _child: i32,
+    _thread: u32,
+    _time: u32,
+) {
+    if object != OBJID_WINDOW.0 {
+        return;
+    }
+    THREAD.with_borrow(|thread| {
+        if let Some(thread) = thread {
+            thread.follow_home(event, window);
         }
     });
 }
@@ -648,12 +704,16 @@ struct DisplayWindow {
     icons: Vec<isize>,
     /// How to show the window that was prepared.
     maximized: bool,
+    /// Shown in the main window of Vertolis, see `home`.
+    embedded: bool,
 }
 
 struct Windows {
     placements: Placements,
     displays: HashMap<u32, DisplayWindow>,
     waiting: Option<WaitingWindow>,
+    home: Option<Home>,
+    follower: Option<Follower>,
 }
 
 /// The window that an app will have, before Android can draw in it.
@@ -695,7 +755,11 @@ impl Windows {
                 if let Some(entry) = self.displays.get(&display)
                     && let Some(handle) = entry.handle.map(window)
                 {
-                    show(handle, entry.maximized);
+                    match (&self.home, entry.embedded) {
+                        (Some(home), true) => home.attach(handle, true),
+                        (None, true) => {}
+                        (_, false) => show(handle, entry.maximized),
+                    }
                 }
             }
             Command::ShowPart(display, part) => {
@@ -724,6 +788,45 @@ impl Windows {
                     self.hide(display);
                 }
                 self.displays.clear();
+            }
+            Command::SetHome(home) => self.set_home(home),
+            Command::Embed(display, embedded) => {
+                let entry = self.displays.entry(display).or_default();
+                if std::mem::replace(&mut entry.embedded, embedded)
+                    && !embedded
+                    && let Some(handle) = entry.handle.map(window)
+                {
+                    home::detach(handle);
+                    // Its place in the main window says nothing of where its own window goes.
+                    entry.app = None;
+                }
+            }
+        }
+    }
+
+    fn set_home(&mut self, home: Option<Home>) {
+        let home = home.filter(Home::exists);
+        if self.home.map(|home| home.window) != home.map(|home| home.window) {
+            self.follower = home.and_then(|home| Follower::new(&home, Some(home_changed)));
+        }
+        self.home = home;
+        self.follow_home();
+    }
+
+    /// Lays the windows over their place, or hides them while the main window has none.
+    fn follow_home(&self) {
+        for entry in self
+            .displays
+            .values()
+            .filter(|entry| entry.embedded && entry.app.is_some())
+        {
+            let Some(handle) = entry.handle.map(window) else {
+                continue;
+            };
+            match &self.home {
+                Some(home) => home.attach(handle, true),
+                // SAFETY: trivially safe
+                None => drop(unsafe { ShowWindow(handle, SW_HIDE) }),
             }
         }
     }
@@ -761,6 +864,17 @@ impl Windows {
             self.save_placement(display);
         }
         set_title(handle, &app.label);
+        if self.displays.get(&display).is_some_and(|entry| entry.embedded) {
+            match &self.home {
+                Some(home) => home.attach(handle, reveal),
+                // SAFETY: trivially safe
+                None => drop(unsafe { ShowWindow(handle, SW_HIDE) }),
+            }
+            if let Some(entry) = self.displays.get_mut(&display) {
+                entry.app = Some(app);
+            }
+            return Some(handle);
+        }
         set_identity(handle, &app);
         set_theme(handle);
         let icons = set_icons(handle, &app);
@@ -804,6 +918,7 @@ impl Windows {
         let Some(DisplayWindow {
             handle: Some(handle),
             app: Some(app),
+            embedded: false,
             ..
         }) = self.displays.get(&display)
         else {

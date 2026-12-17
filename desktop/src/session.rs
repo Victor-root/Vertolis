@@ -36,6 +36,7 @@ use crate::desktop::Waiting;
 use crate::format::Format;
 use crate::format::WindowSize;
 use crate::format::fit;
+use crate::home::Home;
 use crate::journal;
 use crate::keyboard::Keymap;
 use crate::library::InstalledApp;
@@ -70,6 +71,8 @@ pub struct Session {
     /// Held while the phone opens or closes, which both take several steps.
     phone_changes: Mutex<()>,
     desktop: Desktop,
+    /// Whether the main window has room for the phone.
+    has_home: Cell<bool>,
     icons: PathBuf,
     library: Mutex<Library>,
     state: RefCell<State>,
@@ -107,6 +110,8 @@ struct Display {
     is_held: bool,
     /// The format of the phone that it shows, instead of a single app.
     phone: Option<Format>,
+    /// Whether the phone shows in the main window of Vertolis.
+    at_home: bool,
 }
 
 impl Session {
@@ -122,6 +127,7 @@ impl Session {
             phase: Cell::default(),
             phone_changes: Mutex::default(),
             desktop,
+            has_home: Cell::default(),
             icons,
             library: Mutex::new(library),
             state: RefCell::default(),
@@ -169,6 +175,7 @@ impl Session {
             "starting": self.phase.get() == Phase::Starting,
             "stopping": self.phase.get() == Phase::Stopping,
             "phone": self.has_phone(),
+            "home": self.read(MAIN_DISPLAY, |known| known.at_home),
             "front": front,
             "apps": self.library.lock().await.overview(),
         })
@@ -306,11 +313,24 @@ impl Session {
             .format(self.phone_format.get())
     }
 
-    /// Opens the window with the whole phone, or brings it to the front. It shows the home screen if it
-    /// was closed.
-    pub async fn open_phone(&self) -> Result<()> {
+    pub fn has_home(&self) -> bool {
+        self.has_home.get()
+    }
+
+    /// Where the main window keeps room for the phone, or none while it does not show it.
+    pub fn set_home(&self, home: Option<Home>) {
+        self.has_home.set(home.is_some());
+        self.desktop.set_home(home);
+    }
+
+    /// Opens the whole phone in the main window of Vertolis, or in a window of its own, which comes to
+    /// the front. It shows the home screen if it was closed.
+    pub async fn open_phone(&self, at_home: bool) -> Result<()> {
         let _change = self.phone_changes.lock().await;
         let format = self.phone_format.get();
+        let at_home = at_home && self.has_home.get();
+        self.desktop.embed(MAIN_DISPLAY, at_home);
+        self.change(MAIN_DISPLAY, |known| known.at_home = at_home);
         if self.read(MAIN_DISPLAY, |known| known.phone == Some(format)) {
             self.desktop.show(MAIN_DISPLAY, self.phone()).await;
             return Ok(());
@@ -344,8 +364,10 @@ impl Session {
             Err(_) => {
                 self.change(MAIN_DISPLAY, |known| {
                     known.phone = None;
+                    known.at_home = false;
                     known.area = None;
                 });
+                self.desktop.embed(MAIN_DISPLAY, false);
                 // Android may have done a part of it.
                 let _ = agent.hide_phone().await;
                 self.desktop.show_part(MAIN_DISPLAY, None);
@@ -367,10 +389,12 @@ impl Session {
         };
         self.change(MAIN_DISPLAY, |known| {
             known.phone = None;
+            known.at_home = false;
             known.task = None;
             known.package = None;
             known.area = None;
         });
+        self.desktop.embed(MAIN_DISPLAY, false);
         self.desktop.show_part(MAIN_DISPLAY, None);
         hidden
     }
@@ -609,7 +633,10 @@ impl Session {
         agent.use_settings(settings).await?;
         self.use_adb(settings.adb, &agent).await;
         match self.has_phone() && has_other_format {
-            true => self.open_phone().await,
+            true => {
+                self.open_phone(self.read(MAIN_DISPLAY, |known| known.at_home))
+                    .await
+            }
             false => Ok(()),
         }
     }
@@ -710,6 +737,9 @@ impl Session {
         if let Event::KeyboardChanged(layout) = event {
             self.keyboard.set(Some(layout));
         }
+        if let Event::HomeGone = event {
+            self.has_home.set(false);
+        }
         let Some(agent) = self.state.borrow().agent.clone() else {
             return Ok(());
         };
@@ -736,6 +766,8 @@ impl Session {
                     agent.close(task).await?;
                 }
             }
+            Event::HomeGone if self.read(MAIN_DISPLAY, |known| known.at_home) => self.close_phone().await?,
+            Event::HomeGone => {}
             Event::Pointer(pointer) => agent.move_pointer(pointer).await?,
             Event::Wheel { pointer, movement } => agent.scroll(pointer, movement).await?,
             Event::KeyboardChanged(layout) => agent.use_keyboard(&Keymap::of(layout)).await?,

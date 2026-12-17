@@ -84,6 +84,7 @@ impl Android {
             Request::Launch { package, place } => {
                 let waiting = match (self.is_running(), place) {
                     (true, _) => None,
+                    (false, Place::Phone) if self.session.has_home() => None,
                     (false, Place::Phone) => Some(self.session.wait_for_phone()),
                     (false, Place::Window) => self.session.wait_for(&package).await,
                 };
@@ -92,18 +93,20 @@ impl Android {
                 if waiting.as_ref().is_none_or(|waiting| waiting.is_open()) {
                     // The engine shows one window at a time, the one that the user asks for.
                     match place {
-                        Place::Phone => self.session.open_phone().await?,
+                        Place::Phone => self.session.open_phone(true).await?,
                         Place::Window => self.session.close_phone().await?,
                     }
                     self.session.launch(&package).await?;
                 }
                 Ok(Value::Null)
             }
-            Request::OpenPhone => {
-                let waiting = (!self.is_running()).then(|| self.session.wait_for_phone());
+            Request::OpenPhone { at_home } => {
+                // The main window shows by itself that Android starts.
+                let at_home = at_home && self.session.has_home();
+                let waiting = (!self.is_running() && !at_home).then(|| self.session.wait_for_phone());
                 self.started().await?;
                 if waiting.as_ref().is_none_or(|waiting| waiting.is_open()) {
-                    self.session.open_phone().await?;
+                    self.session.open_phone(at_home).await?;
                 }
                 Ok(Value::Null)
             }

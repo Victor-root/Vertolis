@@ -14,6 +14,7 @@ mod disk;
 mod engine;
 mod format;
 mod hardware;
+mod home;
 mod hypervisor;
 mod installer;
 mod journal;
@@ -84,7 +85,7 @@ async fn run() -> Result<()> {
             package: package.to_string(),
             place: Place::Window,
         },
-        ["phone"] => Request::OpenPhone,
+        ["phone"] => Request::OpenPhone { at_home: false },
         ["install", file] => return client::install(&std::path::absolute(file)?).await,
         ["uninstall", package] => Request::Uninstall {
             package: package.to_string(),
