@@ -20,8 +20,8 @@ impl Format {
     /// 100 %.
     pub fn size(self) -> (i32, i32) {
         match self {
-            Self::CompactPhone => (360, 780),
-            Self::LargePhone => (411, 891),
+            Self::CompactPhone => (360, 808),
+            Self::LargePhone => (411, 915),
             Self::Foldable => (707, 823),
             Self::SmallTablet => (1007, 601),
             Self::Tablet => (1280, 800),
