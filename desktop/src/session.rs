@@ -11,6 +11,8 @@ use std::time::Instant;
 use anyhow::Context;
 use anyhow::Result;
 use log::Level;
+use serde_json::Value;
+use serde_json::json;
 use tokio::sync::Mutex;
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::watch;
@@ -25,16 +27,25 @@ use crate::app::App;
 use crate::desktop::Area;
 use crate::desktop::Desktop;
 use crate::desktop::Event;
+use crate::desktop::PHONE;
+use crate::desktop::Part;
 use crate::desktop::Pointer;
 use crate::desktop::Presentation;
 use crate::desktop::Waiting;
+use crate::format::Format;
+use crate::format::WindowSize;
+use crate::format::fit;
 use crate::journal;
 use crate::keyboard::Keymap;
 use crate::library::Library;
+use crate::paths;
 use crate::preferences::Preferences;
 use crate::settings::Settings;
+use crate::shell;
 
 const MAIN_DISPLAY: u32 = 0;
+/// Dots per inch at a scale of 100 %.
+const ANDROID_DPI: u32 = 160;
 const OPENING_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub struct Session {
@@ -49,6 +60,8 @@ pub struct Session {
     keys: Cell<u16>,
     /// Signals each change of the app in front.
     changed: watch::Sender<()>,
+    phone_format: Cell<Format>,
+    window_size: Cell<WindowSize>,
 }
 
 #[derive(Default)]
@@ -61,11 +74,20 @@ struct State {
 struct Display {
     /// The task in front.
     task: Option<u32>,
+    package: Option<String>,
+    /// The size that the window wants, and the one that Android has.
+    wanted: Option<Area>,
     area: Option<Area>,
+    /// Whether Android is being resized, how long each step took and how the user holds the window.
+    is_following: bool,
+    steps: Vec<Duration>,
+    is_held: bool,
+    /// The format of the phone that it shows, instead of a single app.
+    phone: Option<Format>,
 }
 
 impl Session {
-    pub fn new(desktop: Desktop, icons: PathBuf, library: Library) -> Self {
+    pub fn new(desktop: Desktop, icons: PathBuf, library: Library, settings: &Settings) -> Self {
         Self {
             desktop,
             icons,
@@ -75,6 +97,8 @@ impl Session {
             moves: Cell::default(),
             keys: Cell::default(),
             changed: watch::Sender::default(),
+            phone_format: Cell::new(settings.phone_format),
+            window_size: Cell::new(settings.window_size),
         }
     }
 
@@ -87,7 +111,33 @@ impl Session {
             .borrow()
             .displays
             .values()
-            .any(|known| known.task.is_some())
+            .any(|known| known.task.is_some() || known.phone.is_some())
+    }
+
+    pub fn has_phone(&self) -> bool {
+        self.read(MAIN_DISPLAY, |known| known.phone.is_some())
+    }
+
+    /// What the main window shows, as far as it is known without Android.
+    pub async fn overview(&self) -> Value {
+        let (is_running, front) = {
+            let state = self.state.borrow();
+            let front = state
+                .displays
+                .get(&MAIN_DISPLAY)
+                .and_then(|known| known.package.clone());
+            (state.agent.is_some(), front)
+        };
+        json!({
+            "running": is_running,
+            "phone": self.has_phone(),
+            "front": front,
+            "apps": self.library.lock().await.overview(),
+        })
+    }
+
+    pub fn library(&self) -> &Mutex<Library> {
+        &self.library
     }
 
     /// Prepares an agent that has just started and shows its apps from now on.
@@ -107,14 +157,19 @@ impl Session {
         let areas = {
             let mut state = self.state.borrow_mut();
             state.agent = Some(agent.clone());
+            // A new agent knows nothing of the sizes that the previous one had.
             let areas = state
                 .displays
-                .iter()
-                .filter_map(|(id, known)| Some((*id, known.area?)));
+                .iter_mut()
+                .filter_map(|(id, known)| Some((*id, known.area.take()?)));
             areas.collect::<Vec<_>>()
         };
         for (display, area) in areas {
-            agent.resize(display, area).await?;
+            if self.read(display, |known| known.phone.is_some()) {
+                self.lay_phone_out(&agent, display, area).await?;
+            } else {
+                self.resize(&agent, display, area).await?;
+            }
         }
         let session = self.clone();
         let (apps, mut lists) = watch::channel(Vec::new());
@@ -123,6 +178,7 @@ impl Session {
                 match news {
                     News::Window(content) => session.update(content).await,
                     News::Apps(list) => drop(apps.send_replace(list)),
+                    News::Link(link) => shell::open_link(&link),
                 }
             }
         });
@@ -151,18 +207,148 @@ impl Session {
 
     /// Shows the window of an app that Android must start for, if the app is known.
     pub async fn wait_for(&self, package: &str) -> Option<Waiting> {
-        let app = self.library.lock().await.presentation(package)?;
+        let mut app = self.library.lock().await.presentation(package)?;
+        app.format = self.window_format(package).await;
         Some(self.desktop.wait(app))
     }
 
-    /// Opens the window of an app, then the app, which so has the right size from the start.
-    pub async fn launch(&self, package: &str) -> Result<()> {
-        let agent = self
-            .state
+    /// The same for the whole phone.
+    pub fn wait_for_phone(&self) -> Waiting {
+        self.desktop.wait(self.phone())
+    }
+
+    fn phone(&self) -> Presentation {
+        Presentation {
+            package: PHONE.into(),
+            label: "Android".into(),
+            icon: paths::own_icon().unwrap_or_default(),
+            portrait: true,
+            format: Some(self.phone_format.get()),
+        }
+    }
+
+    async fn window_format(&self, package: &str) -> Option<Format> {
+        let own = self.library.lock().await.window_size(package);
+        own.unwrap_or(self.window_size.get())
+            .format(self.phone_format.get())
+    }
+
+    /// Opens the window with the whole phone, or brings it to the front. It shows the home screen if it
+    /// was closed.
+    pub async fn open_phone(&self) -> Result<()> {
+        let format = self.phone_format.get();
+        if self.read(MAIN_DISPLAY, |known| known.phone == Some(format)) {
+            self.desktop.show(MAIN_DISPLAY, self.phone()).await;
+            return Ok(());
+        }
+        let agent = self.agent()?;
+        let started = Instant::now();
+        let was_open = self.has_phone();
+        self.change(MAIN_DISPLAY, |known| {
+            known.phone = Some(format);
+            // Its size changes on the way, only the last one matters.
+            known.is_held = true;
+        });
+        let opened = async {
+            let window = self
+                .desktop
+                .prepare(MAIN_DISPLAY, self.phone())
+                .await
+                .context("the engine has no window yet")?;
+            if !was_open {
+                agent.go_home().await?;
+            }
+            self.lay_phone_out(&agent, MAIN_DISPLAY, window).await
+        }
+        .await;
+        self.change(MAIN_DISPLAY, |known| known.is_held = false);
+        match &opened {
+            Ok(()) => {
+                self.desktop.reveal(MAIN_DISPLAY);
+                log::info!("the phone opened in {} ms", started.elapsed().as_millis());
+            }
+            Err(_) => self.change(MAIN_DISPLAY, |known| known.phone = None),
+        }
+        opened
+    }
+
+    pub async fn close_phone(&self) -> Result<()> {
+        if !self.has_phone() {
+            return Ok(());
+        }
+        // The window goes at once, Android catches up.
+        self.desktop.hide(MAIN_DISPLAY);
+        let hidden = match self.agent() {
+            Ok(agent) => agent.hide_phone().await,
+            Err(_) => Ok(()),
+        };
+        self.change(MAIN_DISPLAY, |known| {
+            known.phone = None;
+            known.task = None;
+            known.package = None;
+            known.area = None;
+        });
+        self.desktop.show_part(MAIN_DISPLAY, None);
+        hidden
+    }
+
+    /// Gives the phone the largest screen of its format that fits in the window.
+    async fn lay_phone_out(&self, agent: &Agent, display: u32, window: Area) -> Result<()> {
+        let Some(format) = self.read(display, |known| known.phone) else {
+            return Ok(());
+        };
+        let shape = format.size();
+        let (width, height) = fit(shape, (window.width as i32, window.height as i32));
+        if width == 0 || height == 0 {
+            return Ok(());
+        }
+        let area = Area {
+            width: width as u32,
+            height: height as u32,
+            density: (ANDROID_DPI * width as u32).div_ceil(shape.0 as u32),
+        };
+        if self.change(display, |known| known.area.replace(area)) == Some(area) {
+            return Ok(());
+        }
+        log::info!("the phone gets {area:?}");
+        agent.show_phone(display, area).await?;
+        let part = Part {
+            width: area.width as u16,
+            height: area.height as u16,
+        };
+        self.desktop.show_part(display, Some(part));
+        Ok(())
+    }
+
+    fn agent(&self) -> Result<Agent> {
+        self.state
             .borrow()
             .agent
             .clone()
-            .context("Android is not running")?;
+            .context("Android is not running")
+    }
+
+    fn change<T>(&self, display: u32, change: impl FnOnce(&mut Display) -> T) -> T {
+        change(self.state.borrow_mut().displays.entry(display).or_default())
+    }
+
+    fn read<T: Default>(&self, display: u32, read: impl FnOnce(&Display) -> T) -> T {
+        self.state
+            .borrow()
+            .displays
+            .get(&display)
+            .map(read)
+            .unwrap_or_default()
+    }
+
+    /// Opens the window of an app, then the app, which so has the right size from the start.
+    /// Apps that start while the phone is open are part of it.
+    pub async fn launch(&self, package: &str) -> Result<()> {
+        let agent = self.agent()?;
+        if self.has_phone() {
+            self.desktop.show(MAIN_DISPLAY, self.phone()).await;
+            return agent.launch(package, MAIN_DISPLAY).await;
+        }
         let started = Instant::now();
         let app = agent.describe(package).await?;
         let area = self.present(MAIN_DISPLAY, app).await;
@@ -190,14 +376,19 @@ impl Session {
 
     async fn update(&self, content: WindowContent) {
         let WindowContent { display, app, task } = content;
-        let package = app.as_ref().map(|app| app.package.as_str());
+        let package = app.as_ref().map(|app| app.package.clone());
         log::info!("display {display} shows {package:?}, task {task:?}");
         // The last messages of an Android that stops are of no use.
         if self.state.borrow().agent.is_none() {
             return;
         }
-        self.state.borrow_mut().displays.entry(display).or_default().task = task;
+        let is_phone = self.change(display, |known| {
+            known.task = task;
+            known.package = package;
+            known.phone.is_some()
+        });
         match app {
+            _ if is_phone => {}
             Some(app) => drop(self.present(display, app).await),
             None => self.desktop.hide(display),
         }
@@ -208,6 +399,7 @@ impl Session {
         let presentation = Presentation {
             // The window keeps the icon that it has if this one cannot be used.
             icon: app.save_icon(&self.icons).unwrap_or_default(),
+            format: self.window_format(&app.package).await,
             package: app.package,
             label: app.label,
             portrait: app.portrait,
@@ -219,20 +411,85 @@ impl Session {
         self.state.borrow().displays.get(&display)?.task
     }
 
+    /// Gives Android the size that its window wants, one step after the other: the next one starts once
+    /// the app has drawn itself, with the size that the window has by then.
     async fn resize(&self, agent: &Agent, display: u32, area: Area) -> Result<()> {
-        let known = self
-            .state
-            .borrow_mut()
-            .displays
-            .entry(display)
-            .or_default()
-            .area
-            .replace(area);
-        if known != Some(area) {
-            log::info!("display {display} gets {area:?}");
-            agent.resize(display, area).await?;
+        let is_followed = self.change(display, |known| {
+            known.wanted = Some(area);
+            std::mem::replace(&mut known.is_following, true)
+        });
+        if is_followed {
+            return Ok(());
         }
-        Ok(())
+        let resized = async {
+            while let Some(area) = self.read(display, |known| {
+                known.wanted.filter(|_| known.wanted != known.area)
+            }) {
+                let started = Instant::now();
+                agent.resize(display, area).await?;
+                self.change(display, |known| {
+                    known.area = Some(area);
+                    known.steps.push(started.elapsed());
+                });
+            }
+            Ok(())
+        }
+        .await;
+        self.change(display, |known| known.is_following = false);
+        self.describe_steps(display);
+        resized
+    }
+
+    fn describe_steps(&self, display: u32) {
+        let steps = self.change(display, |known| match known.is_held {
+            true => Vec::new(),
+            false => std::mem::take(&mut known.steps),
+        });
+        if let Some(longest) = steps.iter().max() {
+            let usual = steps.iter().sum::<Duration>() / steps.len() as u32;
+            log::info!(
+                "display {display} was resized in {} steps of {} ms, {} ms at most, to {:?}",
+                steps.len(),
+                usual.as_millis(),
+                longest.as_millis(),
+                self.read(display, |known| known.area)
+            );
+        }
+    }
+
+    /// The window changed its size. While the user holds it, the engine stretches the picture of the
+    /// phone, which takes its final size at the end.
+    async fn follow_window(self: &Rc<Self>, agent: Agent, display: u32, area: Area) -> Result<()> {
+        if !self.read(display, |known| known.phone.is_some()) {
+            // On its own, the mouse and the keyboard must not wait for the app.
+            let session = self.clone();
+            spawn_local(async move {
+                if let Err(e) = session.resize(&agent, display, area).await {
+                    log::warn!("not resized: {e:#}");
+                }
+            });
+            return Ok(());
+        }
+        let is_held = self.change(display, |known| {
+            known.wanted = Some(area);
+            known.is_held
+        });
+        match is_held {
+            true => Ok(()),
+            false => self.lay_phone_out(&agent, display, area).await,
+        }
+    }
+
+    async fn hold_window(self: &Rc<Self>, agent: Agent, display: u32, is_held: bool) -> Result<()> {
+        let wanted = self.change(display, |known| {
+            known.is_held = is_held;
+            known.wanted
+        });
+        self.describe_steps(display);
+        match wanted {
+            Some(area) if !is_held => self.follow_window(agent, display, area).await,
+            _ => Ok(()),
+        }
     }
 
     /// Carries out what the user does to the windows, for the life of the program.
@@ -258,10 +515,15 @@ impl Session {
 
     /// An Android that starts later reads the settings by itself.
     pub async fn use_settings(&self, settings: &Settings) -> Result<()> {
-        let agent = self.state.borrow().agent.clone();
-        match agent {
-            Some(agent) => agent.use_settings(settings).await,
-            None => Ok(()),
+        self.phone_format.set(settings.phone_format);
+        self.window_size.set(settings.window_size);
+        let Ok(agent) = self.agent() else {
+            return Ok(());
+        };
+        agent.use_settings(settings).await?;
+        match self.has_phone() {
+            true => self.open_phone().await,
+            false => Ok(()),
         }
     }
 
@@ -302,7 +564,7 @@ impl Session {
         }
     }
 
-    async fn relay(&self, event: Event) -> Result<()> {
+    async fn relay(self: &Rc<Self>, event: Event) -> Result<()> {
         if let Event::KeyboardChanged(layout) = event {
             self.keyboard.set(Some(layout));
         }
@@ -311,7 +573,11 @@ impl Session {
         };
         self.describe(&event, &agent);
         match event {
-            Event::Resized { display, area } => self.resize(&agent, display, area).await?,
+            Event::Resized { display, area } => self.follow_window(agent, display, area).await?,
+            Event::Resizing { display, started } => self.hold_window(agent, display, started).await?,
+            Event::CloseRequested { display } if self.read(display, |known| known.phone.is_some()) => {
+                self.close_phone().await?;
+            }
             Event::CloseRequested { display } => {
                 // The window goes at once, Android catches up.
                 self.desktop.hide(display);
@@ -320,7 +586,10 @@ impl Session {
                     .borrow_mut()
                     .displays
                     .get_mut(&display)
-                    .and_then(|known| known.task.take());
+                    .and_then(|known| {
+                        known.package = None;
+                        known.task.take()
+                    });
                 if let Some(task) = closed {
                     agent.close(task).await?;
                 }

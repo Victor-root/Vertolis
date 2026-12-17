@@ -14,6 +14,8 @@ use tokio::io::AsyncWrite;
 use tokio::io::AsyncWriteExt;
 
 use crate::journal::Wanted;
+use crate::library::AppChange;
+use crate::settings::Place;
 
 const MAX_MESSAGE: usize = 1 << 20;
 
@@ -23,7 +25,11 @@ const MAX_MESSAGE: usize = 1 << 20;
 pub enum Request {
     Launch {
         package: String,
+        place: Place,
     },
+    /// Opens the window with the whole phone.
+    OpenPhone,
+    ClosePhone,
     /// Answered by several replies, see `Reply`.
     Install {
         path: PathBuf,
@@ -32,6 +38,30 @@ pub enum Request {
         package: String,
     },
     Apps,
+    /// All that the main window shows, at once.
+    Overview,
+    /// Reads again what Android knows of an app.
+    Refresh {
+        package: String,
+    },
+    ChangeApp {
+        package: String,
+        change: AppChange,
+    },
+    Allow {
+        package: String,
+        permission: String,
+        granted: bool,
+    },
+    ForceStop {
+        package: String,
+    },
+    ClearCache {
+        package: String,
+    },
+    ClearData {
+        package: String,
+    },
     Journal(Wanted),
     JournalText(Wanted),
     ForgetJournal,
@@ -92,6 +122,7 @@ mod tests {
         let (mut left, mut right) = tokio::io::duplex(64);
         let sent = Request::Launch {
             package: "org.example.notes".into(),
+            place: Place::Window,
         };
         let (written, received) = tokio::join!(write(&mut left, &sent), read::<Request>(&mut right));
         written.unwrap();

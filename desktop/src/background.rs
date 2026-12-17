@@ -15,6 +15,7 @@ use windows::Win32::Foundation::ERROR_ACCESS_DENIED;
 use windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2;
 use windows::Win32::UI::HiDpi::SetProcessDpiAwarenessContext;
 
+use crate::agent::Agent;
 use crate::android::Android;
 use crate::client;
 use crate::desktop::Desktop;
@@ -46,18 +47,19 @@ pub async fn run() -> Result<()> {
     unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)? };
     shell::initialize()?;
     let user = User::locate()?;
-    let detailed = Settings::load(&user.settings).is_ok_and(|settings| settings.detailed_journal);
-    journal::start(&user.journal, detailed);
+    let path = user.settings.clone();
+    let settings = Settings::load(&path).unwrap_or_default();
+    journal::start(&user.journal, settings.detailed_journal);
     log::info!("Vertolis {} starts", env!("CARGO_PKG_VERSION"));
     for line in hardware::describe().lines() {
         journal::remember("computer", Level::Info, line);
     }
-    let settings = user.settings.clone();
     let (desktop, events) = Desktop::start(Placements::load(user.windows.clone()))?;
     let session = Rc::new(Session::new(
         desktop,
         user.icons.clone(),
         Library::load(user.library.clone(), user.icons.clone())?,
+        &settings,
     ));
     let android = Rc::new(Mutex::new(Android::new(user, session.clone())?));
     let local = tokio::task::LocalSet::new();
@@ -73,7 +75,7 @@ pub async fn run() -> Result<()> {
                         if connected.is_ok() {
                             let keeper = SettingsKeeper {
                                 session: session.clone(),
-                                path: settings.clone(),
+                                path: path.clone(),
                             };
                             tokio::task::spawn_local(serve(client, android.clone(), keeper));
                         }
@@ -128,6 +130,16 @@ impl SettingsKeeper {
         journal::set_detailed(settings.detailed_journal);
         self.session.use_settings(&settings).await
     }
+
+    async fn manage(&self, android: &Mutex<Android>, kind: &str, package: &str) -> Result<()> {
+        let (agent, _work) = android.lock().await.work().await?;
+        agent.manage(kind, package).await?;
+        self.refresh(package, &agent).await
+    }
+
+    async fn refresh(&self, package: &str, agent: &Agent) -> Result<()> {
+        self.session.library().lock().await.refresh(package, agent).await
+    }
 }
 
 async fn answer(
@@ -142,6 +154,31 @@ async fn answer(
         Request::ForgetJournal => journal::forget(),
         Request::Settings => return Ok(serde_json::to_value(Settings::load(&keeper.path)?)?),
         Request::ChangeSettings(changes) => keeper.change(changes).await?,
+        Request::Overview => {
+            let mut overview = keeper.session.overview().await;
+            // A locked Android that does not run yet is starting.
+            overview["starting"] = (overview["running"] == false && android.try_lock().is_err()).into();
+            return Ok(overview);
+        }
+        Request::ChangeApp { package, change } => {
+            keeper.session.library().lock().await.change(&package, change)?;
+        }
+        Request::Refresh { package } => {
+            let (agent, _work) = android.lock().await.work().await?;
+            keeper.refresh(&package, &agent).await?;
+        }
+        Request::Allow {
+            package,
+            permission,
+            granted,
+        } => {
+            let (agent, _work) = android.lock().await.work().await?;
+            agent.allow(&package, &permission, granted).await?;
+            keeper.refresh(&package, &agent).await?;
+        }
+        Request::ForceStop { package } => keeper.manage(android, "force_stop", &package).await?,
+        Request::ClearCache { package } => keeper.manage(android, "clear_cache", &package).await?,
+        Request::ClearData { package } => keeper.manage(android, "clear_data", &package).await?,
         Request::Install { path } => {
             let (agent, _work) = android.lock().await.work().await?;
             installer::install(client, &agent, &path).await?;

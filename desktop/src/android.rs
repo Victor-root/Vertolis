@@ -19,6 +19,7 @@ use crate::message::Request;
 use crate::paths::Installed;
 use crate::paths::User;
 use crate::session::Session;
+use crate::settings::Place;
 use crate::settings::Settings;
 use crate::text::Text;
 
@@ -67,16 +68,32 @@ impl Android {
     pub async fn handle(&mut self, request: Request) -> Result<Value> {
         log::info!("{request:?}");
         match request {
-            Request::Launch { package } => {
-                let waiting = match self.is_running() {
-                    true => None,
-                    false => self.session.wait_for(&package).await,
+            Request::Launch { package, place } => {
+                let waiting = match (self.is_running(), place) {
+                    (true, _) => None,
+                    (false, Place::Phone) => Some(self.session.wait_for_phone()),
+                    (false, Place::Window) => self.session.wait_for(&package).await,
                 };
                 self.started().await?;
                 // Closing the window while it waits gives the app up.
                 if waiting.as_ref().is_none_or(|waiting| waiting.is_open()) {
+                    if place == Place::Phone {
+                        self.session.open_phone().await?;
+                    }
                     self.session.launch(&package).await?;
                 }
+                Ok(Value::Null)
+            }
+            Request::OpenPhone => {
+                let waiting = (!self.is_running()).then(|| self.session.wait_for_phone());
+                self.started().await?;
+                if waiting.as_ref().is_none_or(|waiting| waiting.is_open()) {
+                    self.session.open_phone().await?;
+                }
+                Ok(Value::Null)
+            }
+            Request::ClosePhone => {
+                self.session.close_phone().await?;
                 Ok(Value::Null)
             }
             Request::Apps => self.started().await?.agent.apps().await,

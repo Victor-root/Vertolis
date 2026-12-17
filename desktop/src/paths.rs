@@ -37,6 +37,10 @@ pub fn setup_program() -> Result<PathBuf> {
         .join("VertolisSetup.exe"))
 }
 
+pub fn own_icon() -> Result<PathBuf> {
+    Ok(setup_program()?.with_file_name("Assets").join("Vertolis.ico"))
+}
+
 /// Files that belong to the user.
 pub struct User {
     pub settings: PathBuf,

@@ -10,6 +10,7 @@ mod client;
 mod desktop;
 mod disk;
 mod engine;
+mod format;
 mod hardware;
 mod hypervisor;
 mod installer;
@@ -37,11 +38,12 @@ use anyhow::Result;
 use anyhow::bail;
 use journal::Wanted;
 use message::Request;
+use settings::Place;
 use text::Text;
 use windows::Win32::System::Console::ATTACH_PARENT_PROCESS;
 use windows::Win32::System::Console::AttachConsole;
 
-const USAGE: &str = "usage: vertolis launch <package> | install <file> | uninstall <package> | apps | journal [tag...] | status | stop | register | unregister | check";
+const USAGE: &str = "usage: vertolis phone | launch <package> | install <file> | uninstall <package> | apps | journal [tag...] | status | stop | register | unregister | check";
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
@@ -74,7 +76,9 @@ async fn run() -> Result<()> {
         [client::BACKGROUND_COMMAND] => return background::run().await,
         ["launch", package] => Request::Launch {
             package: package.to_string(),
+            place: Place::Window,
         },
+        ["phone"] => Request::OpenPhone,
         ["install", file] => return client::install(&std::path::absolute(file)?).await,
         ["uninstall", package] => Request::Uninstall {
             package: package.to_string(),

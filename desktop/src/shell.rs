@@ -32,10 +32,12 @@ use windows::Win32::UI::Shell::SHCNF_IDLIST;
 use windows::Win32::UI::Shell::SHCNF_PATHW;
 use windows::Win32::UI::Shell::SHChangeNotify;
 use windows::Win32::UI::Shell::SHGetKnownFolderPath;
+use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::Shell::ShellLink;
 use windows::Win32::UI::WindowsAndMessaging::MB_ICONERROR;
 use windows::Win32::UI::WindowsAndMessaging::MB_SETFOREGROUND;
 use windows::Win32::UI::WindowsAndMessaging::MessageBoxW;
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::HSTRING;
 use windows::core::Interface;
 use windows::core::PCWSTR;
@@ -84,6 +86,20 @@ pub fn show_error(message: &str) {
             MB_ICONERROR | MB_SETFOREGROUND,
         )
     };
+}
+
+/// Opens a link that comes from an app in the browser of the user. Anything else is refused, as Windows
+/// could start a program for it.
+pub fn open_link(link: &str) {
+    let scheme = link
+        .split_once("://")
+        .map(|(scheme, _)| scheme.to_ascii_lowercase());
+    if !matches!(scheme.as_deref(), Some("http" | "https")) {
+        log::warn!("an app wanted to open something that is not a web page");
+        return;
+    }
+    // SAFETY: the strings outlive the call.
+    unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(link), None, None, SW_SHOWNORMAL) };
 }
 
 pub fn start_menu() -> Result<PathBuf> {

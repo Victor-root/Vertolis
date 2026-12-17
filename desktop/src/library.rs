@@ -9,10 +9,13 @@ use anyhow::Context;
 use anyhow::Result;
 use serde::Deserialize;
 use serde::Serialize;
+use serde_json::Value;
+use serde_json::json;
 
 use crate::agent::Agent;
 use crate::app::is_package_name;
 use crate::desktop::Presentation;
+use crate::format::WindowSize;
 use crate::shell;
 use crate::shell::Shortcut;
 use crate::shell::Uninstaller;
@@ -39,6 +42,23 @@ struct Entry {
     updated: u64,
     portrait: bool,
     shortcut: PathBuf,
+    #[serde(default)]
+    version: String,
+    /// The one for all the apps if there is none.
+    #[serde(default)]
+    window_size: Option<WindowSize>,
+    /// What Android said last about the app, for the main window.
+    #[serde(default)]
+    details: Value,
+}
+
+/// What the user changes on the page of an app.
+#[derive(Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AppChange {
+    WindowSize(Option<WindowSize>),
+    /// Whether the app is in the Start menu.
+    Shortcut(bool),
 }
 
 pub struct Library {
@@ -69,9 +89,65 @@ impl Library {
         Some(Presentation {
             package: package.into(),
             label: entry.label.clone(),
-            icon: self.icons.join(format!("{package}.ico")),
+            icon: self.icon(package),
             portrait: entry.portrait,
+            format: None,
         })
+    }
+
+    pub fn window_size(&self, package: &str) -> Option<WindowSize> {
+        self.entries.get(package)?.window_size
+    }
+
+    /// The apps in the order of their names.
+    pub fn overview(&self) -> Value {
+        let mut entries: Vec<_> = self.entries.iter().collect();
+        entries.sort_by_key(|(package, entry)| (entry.label.to_lowercase(), *package));
+        entries
+            .into_iter()
+            .map(|(package, entry)| {
+                json!({
+                    "package": package,
+                    "label": entry.label,
+                    "version": entry.version,
+                    "updated": entry.updated,
+                    "icon": self.icon(package),
+                    "window_size": entry.window_size,
+                    "shortcut": entry.shortcut.exists(),
+                    "details": entry.details,
+                })
+            })
+            .collect()
+    }
+
+    /// Keeps what Android says now about an app.
+    pub async fn refresh(&mut self, package: &str, agent: &Agent) -> Result<()> {
+        let details = agent.manage("details", package).await?;
+        self.entry(package)?.details = details;
+        self.save()
+    }
+
+    pub fn change(&mut self, package: &str, change: AppChange) -> Result<()> {
+        let icon = self.icon(package);
+        let entry = self.entry(package)?;
+        match change {
+            AppChange::WindowSize(size) => entry.window_size = size,
+            AppChange::Shortcut(false) => delete(&entry.shortcut)?,
+            AppChange::Shortcut(true) => {
+                shell::write_shortcut(&entry.shortcut, &Shortcut { package, icon: &icon })?
+            }
+        }
+        self.save()
+    }
+
+    fn entry(&mut self, package: &str) -> Result<&mut Entry> {
+        self.entries
+            .get_mut(package)
+            .with_context(|| format!("{package} is not installed"))
+    }
+
+    fn icon(&self, package: &str) -> PathBuf {
+        self.icons.join(format!("{package}.ico"))
     }
 
     pub async fn sync(&mut self, apps: &[InstalledApp], agent: &Agent) -> Result<()> {
@@ -88,7 +164,10 @@ impl Library {
         }
         for app in apps {
             let known = self.entries.get(&app.package);
-            if known.is_none_or(|entry| entry.label != app.label || entry.updated != app.updated) {
+            let is_known = known.is_some_and(|entry| {
+                (&entry.label, &entry.version, entry.updated) == (&app.label, &app.version, app.updated)
+            });
+            if !is_known {
                 self.add(app, agent).await?;
             }
         }
@@ -134,6 +213,7 @@ impl Library {
             icon: &icon,
             size: app.size,
         })?;
+        let known = agent.manage("details", &app.package).await?;
         self.entries.insert(
             app.package.clone(),
             Entry {
@@ -141,6 +221,9 @@ impl Library {
                 updated: app.updated,
                 portrait: details.portrait,
                 shortcut,
+                version: app.version.clone(),
+                window_size: previous.and_then(|entry| entry.window_size),
+                details: known,
             },
         );
         self.save()
@@ -158,7 +241,7 @@ impl Library {
             log::info!("{package} is gone");
             delete(&entry.shortcut)?;
             shell::unregister_uninstaller(package)?;
-            delete(&self.icons.join(format!("{package}.ico")))?;
+            delete(&self.icon(package))?;
             self.entries.remove(package);
         }
         self.save()

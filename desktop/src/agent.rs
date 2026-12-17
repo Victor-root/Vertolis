@@ -74,6 +74,10 @@ enum Incoming {
     Apps {
         apps: Vec<InstalledApp>,
     },
+    /// The user follows a link to the web.
+    Link {
+        link: String,
+    },
     /// For the journal.
     Log {
         tag: String,
@@ -88,6 +92,7 @@ pub enum News {
     Window(WindowContent),
     /// All the apps of the user, after each change.
     Apps(Vec<InstalledApp>),
+    Link(String),
 }
 
 /// The app in front on a display, if any.
@@ -165,6 +170,9 @@ async fn receive(mut reader: ReadHalf<NamedPipeServer>, pending: Pending, news: 
             Incoming::Apps { apps } => {
                 let _ = news.send(News::Apps(apps));
             }
+            Incoming::Link { link } => {
+                let _ = news.send(News::Link(link));
+            }
             Incoming::Log { tag, level, message } => {
                 let tag = LOG_TAGS.iter().find(|known| **known == tag).unwrap_or(&"agent");
                 journal::remember(tag, level.parse().unwrap_or(Level::Info), &message);
@@ -199,13 +207,13 @@ impl Agent {
 
     pub async fn use_settings(&self, settings: &Settings) -> Result<()> {
         self.order(json!({
-            "type": "mouse",
+            "type": "settings",
+            "detailed_journal": settings.detailed_journal,
             "right_click_goes_back": settings.right_click_goes_back,
             "drag_scrolls": settings.drag_scrolls,
+            "frame_counter": settings.frame_counter,
         }))
-        .await?;
-        self.order(json!({"type": "journal", "detailed": settings.detailed_journal}))
-            .await
+        .await
     }
 
     /// Fails if the app cannot be opened.
@@ -239,12 +247,34 @@ impl Agent {
     }
 
     pub async fn resize(&self, display: u32, area: Area) -> Result<()> {
+        self.order(with_area("resize", display, area)).await
+    }
+
+    /// Shows the whole phone with a screen of this size, in the top left corner of the display.
+    pub async fn show_phone(&self, display: u32, area: Area) -> Result<()> {
+        self.order(with_area("show_phone", display, area)).await
+    }
+
+    /// Goes back to a single app on each display.
+    pub async fn hide_phone(&self) -> Result<()> {
+        self.order(json!({"type": "hide_phone"})).await
+    }
+
+    pub async fn go_home(&self) -> Result<()> {
+        self.order(json!({"type": "go_home"})).await
+    }
+
+    /// Asks or changes something about an installed app.
+    pub async fn manage(&self, kind: &str, package: &str) -> Result<Value> {
+        self.request(json!({"type": kind, "package": package})).await
+    }
+
+    pub async fn allow(&self, package: &str, permission: &str, granted: bool) -> Result<()> {
         self.order(json!({
-            "type": "resize",
-            "display": display,
-            "width": area.width,
-            "height": area.height,
-            "density": area.density,
+            "type": "allow",
+            "package": package,
+            "permission": permission,
+            "granted": granted,
         }))
         .await
     }
@@ -377,6 +407,16 @@ fn at(pointer: Pointer, kind: &str) -> Value {
         "x": pointer.x,
         "y": pointer.y,
         "keys": pointer.keys,
+    })
+}
+
+fn with_area(kind: &str, display: u32, area: Area) -> Value {
+    json!({
+        "type": kind,
+        "display": display,
+        "width": area.width,
+        "height": area.height,
+        "density": area.density,
     })
 }
 

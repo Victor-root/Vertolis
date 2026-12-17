@@ -54,6 +54,8 @@ use windows::core::HSTRING;
 use windows::core::PCWSTR;
 use windows::core::w;
 
+use crate::format::Format;
+use crate::format::fit;
 use crate::keyboard::layout_of;
 use crate::placement::Placement;
 use crate::placement::Placements;
@@ -72,6 +74,9 @@ const WM_POINTER: u32 = WM_APP + 3;
 const WM_WHEEL: u32 = WM_APP + 4;
 const WM_KEYBOARD_CHANGED: u32 = WM_APP + 5;
 const WM_CHARACTER: u32 = WM_APP + 6;
+const WM_RESIZING: u32 = WM_APP + 7;
+// Sent to the engine.
+const WM_SHOW_PART: u32 = WM_APP + 32;
 // Sent by this program to its own window.
 const WM_COMMANDS: u32 = WM_APP + 16;
 const WM_PREFERENCES_CHANGED: u32 = WM_APP + 17;
@@ -94,6 +99,10 @@ const ANDROID_DPI: u32 = 160;
 /// Window contents of an app opened for the first time, at a scale of 100 %.
 const PHONE_SIZE: (i32, i32) = (420, 780);
 const WIDE_SIZE: (i32, i32) = (1080, 720);
+/// How far from the proportions of its format a window may be, in parts of one.
+const SAME_PROPORTIONS: f64 = 0.02;
+/// Stands for the package of the window that shows the whole phone. No package can have this name.
+pub const PHONE: &str = "phone";
 
 /// The part of a window that shows the app.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -118,9 +127,17 @@ impl Area {
     }
 }
 
+/// The part of the display that Android draws in, from its top left corner.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Part {
+    pub width: u16,
+    pub height: u16,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pointer {
     pub display: u32,
+    /// In the part of the display that the window shows.
     pub x: i16,
     pub y: i16,
     /// Mouse buttons and modifier keys, as Windows counts them.
@@ -134,6 +151,11 @@ pub enum Event {
     Resized {
         display: u32,
         area: Area,
+    },
+    /// The user starts or stops moving or resizing the window.
+    Resizing {
+        display: u32,
+        started: bool,
     },
     CloseRequested {
         display: u32,
@@ -178,10 +200,25 @@ pub struct Presentation {
     pub label: String,
     pub icon: PathBuf,
     pub portrait: bool,
+    /// The size to open at. Without one, it is the last one that the window had.
+    pub format: Option<Format>,
+}
+
+impl Presentation {
+    fn command(&self) -> String {
+        match self.package.as_str() {
+            PHONE => PHONE.into(),
+            package => format!("launch {package}"),
+        }
+    }
 }
 
 enum Command {
     Show(u32, Presentation, oneshot::Sender<Area>),
+    /// The same for a window that stays hidden until it is revealed.
+    Prepare(u32, Presentation, oneshot::Sender<Area>),
+    Reveal(u32),
+    ShowPart(u32, Option<Part>),
     Hide(u32),
     Wait(Presentation, Arc<AtomicBool>),
     StopWaiting,
@@ -238,6 +275,23 @@ impl Desktop {
         let (sender, area) = oneshot::channel();
         self.send(Command::Show(display, app, sender));
         area.await.ok()
+    }
+
+    /// Gives the hidden window its place and its look, and returns the area that Android must fill.
+    pub async fn prepare(&self, display: u32, app: Presentation) -> Option<Area> {
+        let (sender, area) = oneshot::channel();
+        self.send(Command::Prepare(display, app, sender));
+        area.await.ok()
+    }
+
+    pub fn reveal(&self, display: u32) {
+        self.send(Command::Reveal(display));
+    }
+
+    /// Makes the window show exactly a part of the display and keep its proportions, or show the display
+    /// from its top left corner without ever enlarging it.
+    pub fn show_part(&self, display: u32, part: Option<Part>) {
+        self.send(Command::ShowPart(display, part));
     }
 
     pub fn hide(&self, display: u32) {
@@ -327,6 +381,10 @@ impl WindowThread {
                     let area = Area::of(handle);
                     let _ = self.events.send(Event::Resized { display, area });
                 }
+            }
+            WM_RESIZING => {
+                let started = lparam.0 != 0;
+                let _ = self.events.send(Event::Resizing { display, started });
             }
             WM_CLOSE_REQUESTED => {
                 let _ = self.events.send(Event::CloseRequested { display });
@@ -467,6 +525,8 @@ struct DisplayWindow {
     app: Option<Presentation>,
     /// Handles as numbers, like `handle`.
     icons: Vec<isize>,
+    /// How to show the window that was prepared.
+    maximized: bool,
 }
 
 struct Windows {
@@ -493,15 +553,40 @@ impl Windows {
         let entry = self.displays.entry(display).or_default();
         entry.handle = Some(handle);
         if let Some(app) = entry.app.take() {
-            self.show(display, app);
+            self.show(display, app, true);
         }
     }
 
     fn execute(&mut self, command: Command) {
         match command {
             Command::Show(display, app, area) => {
-                if let Some(handle) = self.show(display, app) {
+                if let Some(handle) = self.show(display, app, true) {
                     let _ = area.send(Area::of(handle));
+                }
+            }
+            Command::Prepare(display, app, area) => {
+                self.hide(display);
+                if let Some(handle) = self.show(display, app, false) {
+                    let _ = area.send(Area::of(handle));
+                }
+            }
+            Command::Reveal(display) => {
+                if let Some(entry) = self.displays.get(&display)
+                    && let Some(handle) = entry.handle.map(window)
+                {
+                    show(handle, entry.maximized);
+                }
+            }
+            Command::ShowPart(display, part) => {
+                // The place comes first, and is always the corner.
+                let packed = part.map_or(0, |part| {
+                    u64::from(part.height) << 48 | u64::from(part.width) << 32
+                });
+                if let Some(handle) = self.handle(display) {
+                    // SAFETY: no pointer is passed. An engine that is gone shows nothing any more.
+                    let _ = unsafe {
+                        PostMessageW(Some(handle), WM_SHOW_PART, WPARAM(0), LPARAM(packed as isize))
+                    };
                 }
             }
             Command::Hide(display) => self.hide(display),
@@ -533,7 +618,7 @@ impl Windows {
         let _ = unsafe { DestroyWindow(handle) };
     }
 
-    fn show(&mut self, display: u32, app: Presentation) -> Option<HWND> {
+    fn show(&mut self, display: u32, app: Presentation, reveal: bool) -> Option<HWND> {
         let Some(handle) = self.handle(display) else {
             self.displays.entry(display).or_default().app = Some(app);
             return None;
@@ -562,23 +647,22 @@ impl Windows {
                 let _ = unsafe { DestroyIcon(HICON(icon as *mut _)) };
             }
         }
-        match self.placements.get(&app.package) {
+        let saved = self.placements.get(&app.package);
+        let maximized = if same_app {
             // SAFETY: trivially safe
-            _ if same_app => unsafe {
-                if IsIconic(handle).as_bool() {
-                    let _ = ShowWindow(handle, SW_RESTORE);
-                }
-            },
-            Some(placement) => restore(handle, placement),
-            None if visible => {}
-            None => place(handle, app.portrait),
-        }
+            unsafe { IsZoomed(handle) }.as_bool()
+        } else if visible && saved.is_none() && app.format.is_none() {
+            false
+        } else {
+            place(handle, &app, saved)
+        };
         if let Some(entry) = self.displays.get_mut(&display) {
             entry.app = Some(app);
+            entry.maximized = maximized;
         }
-        // SAFETY: trivially safe. Windows refuses when the user is busy elsewhere, the taskbar button then
-        // blinks.
-        let _ = unsafe { SetForegroundWindow(handle) };
+        if reveal {
+            show(handle, maximized);
+        }
         Some(handle)
     }
 
@@ -641,15 +725,9 @@ impl WaitingWindow {
         set_theme(handle);
         // They live as long as the program at worst, there are few of them.
         set_icons(handle, app);
-        match placement {
-            Some(placement) => restore(handle, placement),
-            None => place(handle, app.portrait),
-        }
+        show(handle, place(handle, app, placement));
         // SAFETY: the window belongs to this thread.
-        unsafe {
-            SetTimer(Some(handle), ANIMATION_TIMER, ANIMATION_INTERVAL_MS, None);
-            let _ = SetForegroundWindow(handle);
-        }
+        unsafe { SetTimer(Some(handle), ANIMATION_TIMER, ANIMATION_INTERVAL_MS, None) };
         Ok(Self {
             handle: handle.0 as isize,
             package: app.package.clone(),
@@ -727,7 +805,7 @@ fn set_identity(handle: HWND, app: &Presentation) {
             let values = [
                 (
                     &PKEY_AppUserModel_RelaunchCommand,
-                    format!("\"{}\" launch {}", program.display(), app.package),
+                    format!("\"{}\" {}", program.display(), app.command()),
                 ),
                 (&PKEY_AppUserModel_RelaunchDisplayNameResource, app.label.clone()),
                 (
@@ -796,23 +874,67 @@ fn current_placement(handle: HWND) -> Option<Placement> {
     })
 }
 
-/// Windows moves the window itself when its monitor is gone.
-fn restore(handle: HWND, saved: Placement) {
-    let mut placement = empty_placement();
-    placement.showCmd = if saved.maximized {
-        SW_SHOWMAXIMIZED
-    } else {
-        SW_SHOWNORMAL
+fn show(handle: HWND, maximized: bool) {
+    // SAFETY: trivially safe
+    let command = match unsafe { IsIconic(handle) }.as_bool() {
+        true => SW_RESTORE,
+        false if maximized => SW_SHOWMAXIMIZED,
+        false => SW_SHOWNORMAL,
+    };
+    // SAFETY: trivially safe. Windows refuses to bring it to the front when the user is busy elsewhere,
+    // the taskbar button then blinks.
+    unsafe {
+        let _ = ShowWindow(handle, command);
+        let _ = SetForegroundWindow(handle);
     }
-    .0 as u32;
-    placement.rcNormalPosition = RECT {
-        left: saved.left,
-        top: saved.top,
-        right: saved.right,
-        bottom: saved.bottom,
+}
+
+/// Puts the window where the user left it, or in the middle of the monitor, and returns whether it
+/// must be maximized. A hidden window stays hidden.
+fn place(handle: HWND, app: &Presentation, saved: Option<Placement>) -> bool {
+    let size = match app.format {
+        Some(format) => format.size(),
+        None if app.portrait => PHONE_SIZE,
+        None => WIDE_SIZE,
+    };
+    match saved {
+        Some(saved) if app.format.is_none() || has_proportions(saved, size) => restore(handle, saved),
+        _ => {
+            place_in_the_middle(handle, size);
+            false
+        }
+    }
+}
+
+fn has_proportions(saved: Placement, size: (i32, i32)) -> bool {
+    let frame = outside(WINDOWS_DPI, (0, 0));
+    let width = f64::from(saved.right - saved.left - frame.0);
+    let height = f64::from(saved.bottom - saved.top - frame.1);
+    let wanted = f64::from(size.0) / f64::from(size.1);
+    (width / height / wanted - 1.0).abs() < SAME_PROPORTIONS
+}
+
+/// Windows moves the window itself when its monitor is gone.
+fn restore(handle: HWND, saved: Placement) -> bool {
+    // SAFETY: trivially safe
+    let command = match unsafe { IsWindowVisible(handle) }.as_bool() {
+        false => SW_HIDE,
+        true if saved.maximized => SW_SHOWMAXIMIZED,
+        true => SW_SHOWNORMAL,
+    };
+    let placement = WINDOWPLACEMENT {
+        showCmd: command.0 as u32,
+        rcNormalPosition: RECT {
+            left: saved.left,
+            top: saved.top,
+            right: saved.right,
+            bottom: saved.bottom,
+        },
+        ..empty_placement()
     };
     // SAFETY: the structure has the length that it declares.
     let _ = unsafe { SetWindowPlacement(handle, &placement) };
+    saved.maximized
 }
 
 fn empty_placement() -> WINDOWPLACEMENT {
@@ -822,48 +944,63 @@ fn empty_placement() -> WINDOWPLACEMENT {
     }
 }
 
-/// Opens the window in the middle of the monitor that the user is looking at.
-fn place(handle: HWND, portrait: bool) {
+/// The size of a window whose content has this size.
+fn outside(dpi: u32, content: (i32, i32)) -> (i32, i32) {
+    let mut frame = RECT {
+        right: content.0,
+        bottom: content.1,
+        ..Default::default()
+    };
+    // SAFETY: `frame` outlives the call.
+    let _ = unsafe { AdjustWindowRectExForDpi(&mut frame, APP_WINDOW_STYLE, false, WINDOW_EX_STYLE(0), dpi) };
+    (frame.right - frame.left, frame.bottom - frame.top)
+}
+
+/// Uses the monitor that the user is looking at. The size is the one at a scale of 100 %.
+fn place_in_the_middle(handle: HWND, size: (i32, i32)) {
     let mut cursor = POINT::default();
     let mut monitor = MONITORINFO {
         cbSize: size_of::<MONITORINFO>() as u32,
         ..Default::default()
     };
     let (mut dpi, mut unused) = (WINDOWS_DPI, 0);
-    let (width, height) = if portrait { PHONE_SIZE } else { WIDE_SIZE };
     // SAFETY: every pointer refers to a local that outlives its call, with the size that it declares.
     unsafe {
         let _ = GetCursorPos(&mut cursor);
         let nearest = MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST);
         let _ = GetMonitorInfoW(nearest, &mut monitor);
         let _ = GetDpiForMonitor(nearest, MDT_EFFECTIVE_DPI, &mut dpi, &mut unused);
-        let scale = |length: i32| length * dpi as i32 / WINDOWS_DPI as i32;
-        let mut frame = RECT {
-            right: scale(width),
-            bottom: scale(height),
-            ..Default::default()
-        };
-        let _ = AdjustWindowRectExForDpi(&mut frame, APP_WINDOW_STYLE, false, WINDOW_EX_STYLE(0), dpi);
-        let area = centered(monitor.rcWork, frame.right - frame.left, frame.bottom - frame.top);
-        let _ = SetWindowPos(
+    }
+    let scale = |length: i32| length * dpi as i32 / WINDOWS_DPI as i32;
+    let frame = outside(dpi, (0, 0));
+    let work = monitor.rcWork;
+    let room = (work.right - work.left - frame.0, work.bottom - work.top - frame.1);
+    let wanted = (scale(size.0), scale(size.1));
+    let content = if wanted.0 > room.0 || wanted.1 > room.1 {
+        fit(wanted, room)
+    } else {
+        wanted
+    };
+    let (width, height) = outside(dpi, content);
+    let area = centered(work, width, height);
+    // SAFETY: no pointer is passed.
+    let _ = unsafe {
+        SetWindowPos(
             handle,
             None,
             area.left,
             area.top,
-            area.right - area.left,
-            area.bottom - area.top,
+            width,
+            height,
             SWP_NOACTIVATE | SWP_NOZORDER,
-        );
-        let _ = ShowWindow(handle, SW_SHOWNORMAL);
-    }
+        )
+    };
 }
 
-/// A rectangle of this size in the middle of `area`, reduced if it does not fit.
+/// A rectangle of this size in the middle of `area`.
 fn centered(area: RECT, width: i32, height: i32) -> RECT {
-    let (available_width, available_height) = (area.right - area.left, area.bottom - area.top);
-    let (width, height) = (width.min(available_width), height.min(available_height));
-    let left = area.left + (available_width - width) / 2;
-    let top = area.top + (available_height - height) / 2;
+    let left = area.left + (area.right - area.left - width) / 2;
+    let top = area.top + (area.bottom - area.top - height) / 2;
     RECT {
         left,
         top,
@@ -897,8 +1034,17 @@ mod tests {
     }
 
     #[test]
-    fn large_windows_are_reduced_to_the_monitor() {
-        assert_eq!(centered(AREA, 5000, 5000), AREA);
+    fn a_window_that_was_resized_freely_gets_its_format_back() {
+        let frame = outside(WINDOWS_DPI, (0, 0));
+        let saved = |width: i32, height: i32| Placement {
+            left: 10,
+            top: 10,
+            right: 10 + width + frame.0,
+            bottom: 10 + height + frame.1,
+            maximized: false,
+        };
+        assert!(has_proportions(saved(540, 1170), (360, 780)));
+        assert!(!has_proportions(saved(800, 600), (360, 780)));
     }
 
     #[test]

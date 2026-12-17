@@ -10,9 +10,28 @@ use serde::Serialize;
 use serde_json::Map;
 use serde_json::Value;
 
+use crate::format::Format;
+use crate::format::WindowSize;
+
+/// Where the main window opens an app.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Place {
+    Phone,
+    Window,
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
+    /// Gives the main window the accent color of Windows instead of the green of Vertolis.
+    pub follow_windows_color: bool,
+    pub open_in: Place,
+    /// The size of the window of an app that has none of its own.
+    pub window_size: WindowSize,
+    pub phone_format: Format,
+    /// Shows how many images the app in front draws each second.
+    pub frame_counter: bool,
     pub memory_mib: u32,
     /// Keeps Android on without any open app, to receive notifications.
     pub keep_running: bool,
@@ -30,6 +49,11 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            follow_windows_color: false,
+            open_in: Place::Phone,
+            window_size: WindowSize::Last,
+            phone_format: Format::CompactPhone,
+            frame_counter: false,
             memory_mib: 2048,
             keep_running: false,
             idle_minutes: 10,
