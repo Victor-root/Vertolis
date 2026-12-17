@@ -2,7 +2,8 @@
 <Page
     x:Class="Vertolis.Setup.InstallPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Vertolis.Setup">
     <Grid MaxWidth="952" Padding="36,28,36,36" RowSpacing="20">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -63,6 +64,15 @@
                     Click="OnChoose"
                     Style="{StaticResource AccentButtonStyle}" />
             </StackPanel>
+        </Grid>
+        <!--  Takes the place of the drop zone while an app installs.  -->
+        <Grid
+            x:Name="Operation"
+            Grid.Row="1"
+            MaxWidth="560"
+            Style="{StaticResource CardStyle}"
+            Visibility="Collapsed">
+            <local:OperationView x:Name="View" />
         </Grid>
     </Grid>
 </Page>

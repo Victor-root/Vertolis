@@ -280,7 +280,7 @@
     <value>Show Android</value>
   </data>
   <data name="StopAndroid" xml:space="preserve">
-    <value>Stop Android</value>
+    <value>Stop</value>
   </data>
   <data name="AndroidStarts" xml:space="preserve">
     <value>Android is starting…</value>
@@ -530,5 +530,8 @@
   </data>
   <data name="PhoneCameraHint" xml:space="preserve">
     <value>Draws the front camera, in the screen of phones and in the frame of tablets.</value>
+  </data>
+  <data name="RestartAndroid" xml:space="preserve">
+    <value>Restart</value>
   </data>
 </root>

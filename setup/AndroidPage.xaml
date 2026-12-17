@@ -148,6 +148,7 @@
                                 <TextBlock x:Name="OpenInWindowText" />
                             </StackPanel>
                         </Button>
+                        <Button x:Name="Restart" Height="40" Click="OnRestart" />
                         <Button x:Name="Stop" Height="40" Click="OnStop" />
                     </StackPanel>
                     <StackPanel Margin="0,14,0,0" Orientation="Horizontal" Spacing="10">

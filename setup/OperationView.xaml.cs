@@ -1,0 +1,212 @@
+using System.Text.Json.Nodes;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media.Imaging;
+using Microsoft.Win32;
+
+namespace Vertolis.Setup;
+
+/// <summary>Installs or uninstalls an app, with what the user must know and decide on the way.</summary>
+internal sealed partial class OperationView : UserControl
+{
+    private const string Uninstallers = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Vertolis.";
+
+    /// <summary>Completed by the two buttons, with whether the user agrees.</summary>
+    private TaskCompletionSource<bool>? choice;
+
+    public OperationView() => InitializeComponent();
+
+    /// <summary>Once the user has nothing more to read or decide.</summary>
+    public event Action? Finished;
+
+    public async void Start(Operation operation)
+    {
+        // The same view may have shown another app before.
+        AppVersion.Text = "";
+        ShowIcon(null);
+        Notice.IsOpen = false;
+        Permissions.Visibility = Visibility.Collapsed;
+        PermissionList.Children.Clear();
+        try
+        {
+            await (operation switch
+            {
+                Installation installation => InstallAsync(installation.File),
+                Uninstallation uninstallation => UninstallAsync(uninstallation.Package),
+                _ => throw new InvalidOperationException(),
+            });
+        }
+        catch (Exception e)
+        {
+            ShowNotice(InfoBarSeverity.Error, Texts.Get("Failed"), e.Message);
+            await AskAsync(null, "Close");
+        }
+        Finished?.Invoke();
+    }
+
+    private async Task InstallAsync(string file)
+    {
+        AppName.Text = Path.GetFileName(file);
+        ShowActivity("StartingAndroid");
+        ShowButtons(null, "Cancel");
+
+        await using var background = await BackgroundProgram.ConnectAsync();
+        await background.SendAsync(new JsonObject { ["type"] = "install", ["path"] = file });
+        var details = await ReadDetailsAsync(background);
+        await ShowDetailsAsync(details);
+
+        if (details.Problem is { } problem)
+        {
+            ShowNotice(InfoBarSeverity.Warning, Texts.Get("CannotInstall"), Texts.Get($"Problem_{problem}"));
+            await background.SendAsync("cancel");
+            await AskAsync(null, "Close");
+            return;
+        }
+        var accept = details.InstalledVersion switch
+        {
+            null => "Install",
+            var installed when installed == details.Version => "Reinstall",
+            _ => "Update",
+        };
+        if (!await AskAsync(accept, "Cancel"))
+        {
+            await background.SendAsync("cancel");
+            return;
+        }
+
+        Permissions.Visibility = Visibility.Collapsed;
+        ShowActivity("Installing");
+        ShowButtons(null, null);
+        await background.SendAsync("install");
+        await background.ReceiveAsync();
+
+        Activity.Visibility = Visibility.Collapsed;
+        ShowNotice(InfoBarSeverity.Success, Texts.Get("Installed"), Texts.Get("InStartMenu"));
+        if (await AskAsync("Open", "Close"))
+        {
+            BackgroundProgram.Launch(details.Package);
+        }
+    }
+
+    private async Task UninstallAsync(string package)
+    {
+        using (var entry = Registry.CurrentUser.OpenSubKey(Uninstallers + package))
+        {
+            AppName.Text = entry?.GetValue("DisplayName") as string ?? package;
+            AppVersion.Text = Texts.Get("Version", entry?.GetValue("DisplayVersion") as string ?? "");
+            if (entry?.GetValue("DisplayIcon") is string icon)
+            {
+                ShowIcon(await IconFile.LoadAsync(icon));
+            }
+        }
+        ShowNotice(InfoBarSeverity.Warning, Texts.Get("UninstallQuestion"), Texts.Get("DataIsLost"));
+        if (!await AskAsync("Uninstall", "Cancel"))
+        {
+            return;
+        }
+
+        Notice.IsOpen = false;
+        ShowActivity("Uninstalling");
+        ShowButtons(null, null);
+        await using var background = await BackgroundProgram.ConnectAsync();
+        await background.SendAsync(new JsonObject { ["type"] = "uninstall", ["package"] = package });
+        await background.ReceiveAsync();
+    }
+
+    private async Task<PackageDetails> ReadDetailsAsync(BackgroundProgram background)
+    {
+        while (true)
+        {
+            var reply = await background.ReceiveAsync();
+            if (reply["progress"] is { } progress)
+            {
+                ShowActivity("ReadingFile");
+                ActivityProgress.IsIndeterminate = false;
+                ActivityProgress.Value = (double)progress;
+            }
+            else if (reply["package"] is { } package)
+            {
+                return PackageDetails.From(package);
+            }
+        }
+    }
+
+    private async Task ShowDetailsAsync(PackageDetails details)
+    {
+        Activity.Visibility = Visibility.Collapsed;
+        AppName.Text = details.Label;
+        AppVersion.Text = details.InstalledVersion switch
+        {
+            null => Texts.Get("Version", details.Version),
+            var installed when installed == details.Version => Texts.Get("SameVersion", installed),
+            var installed => Texts.Get("VersionChange", installed, details.Version),
+        };
+
+        ShowIcon(await IconFile.DecodeAsync(details.Icon));
+
+        if (details.Permissions.Count == 0 || details.Problem is not null)
+        {
+            return;
+        }
+        Permissions.Header = Texts.Get("Permissions", details.Permissions.Count);
+        foreach (var permission in details.Permissions)
+        {
+            PermissionList.Children.Add(new TextBlock
+            {
+                Text = char.ToUpper(permission[0]) + permission[1..],
+                TextWrapping = TextWrapping.Wrap,
+            });
+        }
+        Permissions.Visibility = Visibility.Visible;
+    }
+
+    private void ShowIcon(BitmapImage? picture)
+    {
+        Icon.Source = picture;
+        IconPlaceholder.Visibility = picture is null ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void ShowActivity(string text)
+    {
+        ActivityText.Text = Texts.Get(text);
+        ActivityProgress.IsIndeterminate = true;
+        Activity.Visibility = Visibility.Visible;
+    }
+
+    private void ShowNotice(InfoBarSeverity severity, string title, string message)
+    {
+        Activity.Visibility = Visibility.Collapsed;
+        Notice.Severity = severity;
+        Notice.Title = title;
+        Notice.Message = message;
+        Notice.IsOpen = true;
+    }
+
+    private Task<bool> AskAsync(string? accept, string dismiss)
+    {
+        ShowButtons(accept, dismiss);
+        choice = new TaskCompletionSource<bool>();
+        return choice.Task;
+    }
+
+    /// <summary>A missing text hides the first button and disables the second one.</summary>
+    private void ShowButtons(string? accept, string? dismiss)
+    {
+        Accept.Visibility = accept is null ? Visibility.Collapsed : Visibility.Visible;
+        Accept.Content = accept is null ? null : Texts.Get(accept);
+        Dismiss.IsEnabled = dismiss is not null;
+        Dismiss.Content = Texts.Get(dismiss ?? "Cancel");
+        (accept is null ? Dismiss : Accept).Focus(FocusState.Programmatic);
+    }
+
+    private void OnAccept(object sender, RoutedEventArgs e) => choice?.TrySetResult(true);
+
+    private void OnDismiss(object sender, RoutedEventArgs e)
+    {
+        // Before any question, there is only work that can be given up.
+        if (choice?.TrySetResult(false) is not true)
+        {
+            Finished?.Invoke();
+        }
+    }
+}

@@ -12,21 +12,41 @@ internal sealed partial class InstallPage : Page
     public static readonly string[] Extensions = [".apk", ".apks", ".apkm", ".xapk"];
     private const double HighlightOpacity = 0.12;
 
+    /// <summary>The files that the user gave, installed one after the other.</summary>
+    private readonly Queue<string> waiting = [];
+
     public InstallPage()
     {
         InitializeComponent();
+        View.Finished += InstallNext;
         Title.Text = Texts.Get("InstallApp");
         Invitation.Text = Texts.Get("DropHere");
         Accepted.Text = Texts.Get("AcceptedFiles");
         Choose.Content = Texts.Get("ChooseFile");
     }
 
-    /// <summary>Installs the apps among these files, each in a window of its own.</summary>
-    public static void Install(IEnumerable<string> files)
+    /// <summary>Installs the apps among these files on this page.</summary>
+    private void Install(IEnumerable<string> files)
     {
+        var isBusy = Operation.Visibility == Visibility.Visible;
         foreach (var file in files.Where(IsApp))
         {
-            SetupWindow.Open(new Installation(file));
+            waiting.Enqueue(file);
+        }
+        if (!isBusy)
+        {
+            InstallNext();
+        }
+    }
+
+    private void InstallNext()
+    {
+        var hasNext = waiting.TryDequeue(out var file);
+        Operation.Visibility = hasNext ? Visibility.Visible : Visibility.Collapsed;
+        Target.Visibility = hasNext ? Visibility.Collapsed : Visibility.Visible;
+        if (hasNext)
+        {
+            View.Start(new Installation(file!));
         }
     }
 

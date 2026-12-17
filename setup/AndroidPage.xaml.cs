@@ -59,6 +59,7 @@ internal sealed partial class AndroidPage : Page
         Description.Text = Texts.Get("AndroidDescription");
         FormatTitle.Text = Texts.Get("ScreenFormat");
         Stop.Content = Texts.Get("StopAndroid");
+        Restart.Content = Texts.Get("RestartAndroid");
         Failure.Title = Texts.Get("Failed");
         foreach (var (index, choice) in Format.All.Index())
         {
@@ -123,13 +124,13 @@ internal sealed partial class AndroidPage : Page
         Day.Text = Units.Today();
         var isHere = overview.IsPhoneOpen && overview.IsPhoneHere;
         var isElsewhere = overview.IsPhoneOpen && !isHere || !overview.IsPhoneOpen && overview.Front is not null;
-        Stop.Visibility = overview.IsRunning ? Visibility.Visible : Visibility.Collapsed;
+        Stop.Visibility = Restart.Visibility = overview.IsRunning ? Visibility.Visible : Visibility.Collapsed;
         Open.Visibility = isHere ? Visibility.Collapsed : Visibility.Visible;
         // Beside the main button, the picture alone says what it does.
         OpenInWindowText.Visibility = isHere ? Visibility.Visible : Visibility.Collapsed;
         var isChanging = overview.IsStarting || overview.IsStopping;
         var isBusy = isAsking || isChanging;
-        Open.IsEnabled = OpenInWindow.IsEnabled = Stop.IsEnabled = ShowHere.IsEnabled = !isBusy;
+        Open.IsEnabled = OpenInWindow.IsEnabled = Stop.IsEnabled = Restart.IsEnabled = ShowHere.IsEnabled = !isBusy;
         Open.Content = Texts.Get(overview.IsRunning ? "ShowHere" : "OpenAndroid");
         Activity.IsActive = isChanging;
         Activity.Visibility = isChanging ? Visibility.Visible : Visibility.Collapsed;
@@ -391,10 +392,12 @@ internal sealed partial class AndroidPage : Page
 
     private void OnStop(object sender, RoutedEventArgs e) => Ask(new JsonObject { ["type"] = "stop" });
 
+    private void OnRestart(object sender, RoutedEventArgs e) => Ask(new JsonObject { ["type"] = "restart" });
+
     private async void Ask(JsonObject request)
     {
         isAsking = true;
-        Open.IsEnabled = OpenInWindow.IsEnabled = Stop.IsEnabled = ShowHere.IsEnabled = false;
+        Open.IsEnabled = OpenInWindow.IsEnabled = Stop.IsEnabled = Restart.IsEnabled = ShowHere.IsEnabled = false;
         try
         {
             await BackgroundProgram.AskAsync(request);
@@ -405,7 +408,7 @@ internal sealed partial class AndroidPage : Page
             ShowFailure(e);
         }
         isAsking = false;
-        Open.IsEnabled = OpenInWindow.IsEnabled = Stop.IsEnabled = ShowHere.IsEnabled = true;
+        Open.IsEnabled = OpenInWindow.IsEnabled = Stop.IsEnabled = Restart.IsEnabled = ShowHere.IsEnabled = true;
     }
 
     private void ShowFailure(Exception e)
