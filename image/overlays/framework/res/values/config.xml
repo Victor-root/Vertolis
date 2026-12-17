@@ -6,6 +6,9 @@
     <!-- Only the whole phone shows it, see the bare overlay. -->
     <bool name="config_showNavigationBar">true</bool>
 
+    <!-- The desktop answers instead of the user, who may not even see Android. -->
+    <string name="config_customAdbPublicKeyConfirmationComponent" translatable="false">org.vertolis.agent/org.vertolis.agent.AdbRequestActivity</string>
+
     <!-- Rounded squares, the closest shape to the icons of Windows apps. -->
     <string name="config_icon_mask" translatable="false">M22,0 L78,0 A22,22 0 0 1 100,22 L100,78 A22,22 0 0 1 78,100 L22,100 A22,22 0 0 1 0,78 L0,22 A22,22 0 0 1 22,0 Z</string>
 </resources>

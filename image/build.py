@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import struct
 import subprocess
 import sys
@@ -39,6 +40,11 @@ SHA256 = {
 
 MIB = 1 << 20
 SECTOR = 512
+EROFS_BLOCK = 4096
+EROFS_SUPERBLOCK = 1024
+EROFS_METADATA_START = 40
+EROFS_INODE = 32
+EROFS_INODE_MODE = 4
 LINUX_DATA = uuid.UUID("0FC63DAF-8483-4772-8E79-3D69D8477DE4")
 BUILD_TIME = "1230768000"
 
@@ -87,12 +93,26 @@ SWITCHED_OVERLAY_SETTINGS = f"""\
 </config>
 """
 
+# The base image is made for developers: anybody who reaches it through adb is root.
+PRODUCT_PROPERTIES = """\
+ro.debuggable=0
+ro.adb.secure=1
+persist.sys.usb.config=none
+"""
+# Only the agent connects to adb, for the desktop.
+ADB_PORT_PROPERTY = r"^persist\.adb\.tcp\.port=.*$"
+ADB_ADDRESS_PROPERTY = "service.adb.listen_addrs=tcp:localhost:5555"
+SUPERUSER = "/system/xbin/su"
+SUPERUSER_MODE = stat.S_IFREG | stat.S_ISUID | 0o750
+
 AGENT = HERE.parent / "agent"
 AGENT_APK = AGENT / "build/outputs/apk/release/agent-release-unsigned.apk"
 SERVER_APK = AGENT / "server/build/outputs/apk/release/server-release-unsigned.apk"
-# Apps signed with the platform key may open the vsock connection to the desktop program.
+# Apps signed with the platform key may open the vsock connection to the desktop program, and see which
+# ports the apps listen on.
 AGENT_POLICY = (
-    "(allow platform_app self (vsock_socket (create connect read write getattr getopt setopt shutdown)))"
+    "(allow platform_app self (vsock_socket (create connect read write getattr getopt setopt shutdown)))\n"
+    "(allow platform_app proc_net_tcp_udp (file (getattr open read)))\n"
 )
 
 # Android looks for a layout named after the keyboard of the engine before the generic one.
@@ -345,7 +365,23 @@ def add_files(tree, files):
         os.chmod(tree / name, 0o644)
 
 
-def customize(partitions, gpu_driver, build_tools, work):
+def forbid(image, path, mode):
+    """Takes every permission from a file of a compressed image, without building the image again."""
+    number = re.search(r"NID: (\d+)", run("dump.erofs", f"--path={path}", image))
+    if not number:
+        sys.exit(f"{path} is missing, the base image changed")
+    with open(image, "r+b") as disk:
+        disk.seek(EROFS_SUPERBLOCK + EROFS_METADATA_START)
+        metadata = struct.unpack("<I", disk.read(4))[0] * EROFS_BLOCK
+        place = metadata + int(number[1]) * EROFS_INODE + EROFS_INODE_MODE
+        disk.seek(place)
+        if struct.unpack("<H", disk.read(2))[0] != mode:
+            sys.exit(f"{path} is not what was expected, the base image changed")
+        disk.seek(place)
+        disk.write(struct.pack("<H", stat.S_IFREG))
+
+
+def customize(partitions, gpu_driver, build_tools, debug, work):
     system, system_ext, product, vendor, odm = (
         unpack(partitions, name, work) for name in ("system", "system_ext", "product", "vendor", "odm")
     )
@@ -372,15 +408,24 @@ def customize(partitions, gpu_driver, build_tools, work):
     add_files(vendor, added)
     add_files(odm, added_to_odm)
     add_files(product, {WALLPAPER: HERE / "wallpaper.webp"})
-    with open(product / "etc/build.prop", "a") as properties:
-        properties.write(f"ro.config.wallpaper=/product/{WALLPAPER}\n")
+    properties, count = re.subn(
+        ADB_PORT_PROPERTY, ADB_ADDRESS_PROPERTY, (product / "etc/build.prop").read_text(), flags=re.M
+    )
+    if count != 1:
+        sys.exit("the port of adb was not found, the base image changed")
+    properties = re.sub(r"^(ro\.product\.product\.(?:manufacturer|model))=.*$", r"\1=Vertolis", properties, flags=re.M)
+    properties += f"ro.config.wallpaper=/product/{WALLPAPER}\n"
+    if not debug:
+        properties += PRODUCT_PROPERTIES
+        forbid(partitions.path("system_a"), SUPERUSER, SUPERUSER_MODE)
+    (product / "etc/build.prop").write_text(properties)
     refuse_arm_apps(vendor / "build.prop", odm / "etc/build.prop")
     mark_as_new_build(vendor / "build.prop", added | added_to_odm)
     with open(vendor / "build.prop", "a") as properties:
         # Keeps the network card under the name that Android's Ethernet service looks for.
         properties.write("ro.vendor.disable_rename_eth0=1\n")
     with open(vendor / "etc/selinux/vendor_sepolicy.cil", "a") as policy:
-        policy.write(AGENT_POLICY + "\n")
+        policy.write(AGENT_POLICY)
     # Android would keep using this copy, which lacks the rule above. It now compiles its own.
     (odm / "etc/selinux/precompiled_sepolicy").unlink()
 
@@ -492,7 +537,7 @@ def main():
     parser.add_argument("--data-size", type=int, default=128, help="space offered to apps in GiB, used as it fills")
     parser.add_argument("--disk-addresses", nargs=2, default=("00:01.0", "00:02.0"), metavar=("SYSTEM", "DATA"),
                         help="PCI addresses of the disks in the virtual machine")
-    parser.add_argument("--debug", action="store_true", help="open a root console on hvc1")
+    parser.add_argument("--debug", action="store_true", help="open a root console on hvc1, never for users")
     options = parser.parse_args()
     if not AGENT_APK.exists():
         sys.exit("build the agent first: cd agent && ./gradlew assembleRelease")
@@ -518,7 +563,7 @@ def main():
     print("customizing Android")
     partitions = SuperImage(tools, logical)
     partitions.unpack(images / "super.img")
-    customize(partitions, extract_gpu_driver(emulator, work), options.build_tools, work)
+    customize(partitions, extract_gpu_driver(emulator, work), options.build_tools, options.debug, work)
     partitions.pack(work / "super.raw")
     disable_verification(images / "vbmeta.img")
 
