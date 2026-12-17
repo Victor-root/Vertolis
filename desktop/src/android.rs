@@ -24,6 +24,7 @@ use crate::session::Session;
 use crate::settings::Place;
 use crate::settings::Settings;
 use crate::text::Text;
+use crate::translator::Translator;
 
 const START_TIMEOUT: Duration = Duration::from_secs(300);
 /// Android starts the agent again by itself if it stops.
@@ -45,6 +46,7 @@ pub struct Android {
     installed: Installed,
     user: User,
     session: Rc<Session>,
+    translator: Rc<Translator>,
     running: Option<Running>,
     /// Shared with each task in progress, so that Android does not stop during one.
     work: Rc<()>,
@@ -54,11 +56,17 @@ pub struct Android {
 pub struct Work(#[expect(dead_code)] Rc<()>);
 
 impl Android {
-    pub fn new(user: User, session: Rc<Session>) -> Result<Self> {
+    pub fn new(
+        installed: Installed,
+        user: User,
+        session: Rc<Session>,
+        translator: Rc<Translator>,
+    ) -> Result<Self> {
         Ok(Self {
-            installed: Installed::locate()?,
+            installed,
             user,
             session,
+            translator,
             running: None,
             work: Rc::default(),
         })
@@ -198,12 +206,18 @@ impl Android {
         log::info!("starting Android with {settings:?}");
         disk::create_data_disk(&self.user.data_disk, &self.installed.data_table)?;
 
+        let translator = match settings.arm_apps {
+            true => self.translator.disk()?,
+            false => None,
+        };
+
         let host_id = Uuid::new_v4().to_string();
         let listener = AgentListener::new(&host_id)?;
         let mut engine = Engine::start(
             &self.installed,
             &self.user,
             &settings,
+            translator.as_deref(),
             &host_id,
             self.session.window_owner(),
         )?;

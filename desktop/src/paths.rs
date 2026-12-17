@@ -13,6 +13,7 @@ pub struct Installed {
     /// The same one with KernelSU, and the app that manages it.
     pub root_ramdisk: PathBuf,
     pub root_app: PathBuf,
+    pub translator_recipe: PathBuf,
 }
 
 impl Installed {
@@ -28,6 +29,7 @@ impl Installed {
             ramdisk: android.join("initrd.img"),
             root_ramdisk: android.join("initrd-root.img"),
             root_app: android.join("kernelsu.apk"),
+            translator_recipe: android.join("arm.recipe"),
         })
     }
 }
@@ -54,6 +56,7 @@ pub struct User {
     pub windows: PathBuf,
     pub icons: PathBuf,
     pub library: PathBuf,
+    pub translator: PathBuf,
 }
 
 impl User {
@@ -68,6 +71,7 @@ impl User {
             windows: root.join("windows.json"),
             icons: root.join("icons"),
             library: root.join("library.json"),
+            translator: root.join("arm"),
         })
     }
 }

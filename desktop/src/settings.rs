@@ -38,6 +38,8 @@ pub struct Settings {
     pub shared_network: bool,
     /// Lets KernelSU give root access to the apps that the user chooses.
     pub root: bool,
+    /// Opens the apps made for ARM processors, once the translator has been downloaded.
+    pub arm_apps: bool,
     /// Opens Android to the tools of developers.
     pub adb: bool,
     /// Keeps Android on without any open app, to receive notifications.
@@ -68,6 +70,7 @@ impl Default for Settings {
             memory_mib: 2048,
             shared_network: false,
             root: false,
+            arm_apps: false,
             adb: false,
             keep_running: false,
             notifications: true,

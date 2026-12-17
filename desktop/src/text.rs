@@ -11,6 +11,7 @@ pub enum Text {
     ClosingAndroid,
     InDownloads,
     NoVirtualization,
+    NotDownloaded,
 }
 
 impl Text {
@@ -34,6 +35,12 @@ impl Text {
                 "La virtualisation n'est pas disponible. La fonctionnalité Windows « Plateforme de \
                  l'hyperviseur Windows » doit être activée, ainsi que la virtualisation (SVM ou VT-x) dans \
                  le BIOS de l'ordinateur.",
+            ),
+            Self::NotDownloaded => (
+                "The download could not be completed. The Internet connection must work, and nothing is \
+                 kept of an incomplete download.",
+                "Le téléchargement n'a pas pu aboutir. La connexion à Internet doit fonctionner, et rien \
+                 n'est conservé d'un téléchargement incomplet.",
             ),
         };
         if language == FRENCH { french } else { english }

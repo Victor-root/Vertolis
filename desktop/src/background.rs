@@ -27,11 +27,13 @@ use crate::message;
 use crate::message::Reply;
 use crate::message::Request;
 use crate::notifications::Notifications;
+use crate::paths::Installed;
 use crate::paths::User;
 use crate::placement::Placements;
 use crate::session::Session;
 use crate::settings::Settings;
 use crate::shell;
+use crate::translator::Translator;
 
 const IDLE_CHECK: Duration = Duration::from_secs(30);
 
@@ -64,7 +66,13 @@ pub async fn run() -> Result<()> {
         &settings,
         notifications,
     ));
-    let android = Rc::new(Mutex::new(Android::new(user, session.clone())?));
+    let installed = Installed::locate()?;
+    let translator = Rc::new(Translator::new(
+        installed.translator_recipe.clone(),
+        user.translator.clone(),
+    ));
+    let android = Android::new(installed, user, session.clone(), translator.clone())?;
+    let android = Rc::new(Mutex::new(android));
     let local = tokio::task::LocalSet::new();
     local
         .run_until(async move {
@@ -80,6 +88,7 @@ pub async fn run() -> Result<()> {
                             let keeper = SettingsKeeper {
                                 session: session.clone(),
                                 path: path.clone(),
+                                translator: translator.clone(),
                             };
                             tokio::task::spawn_local(serve(client, android.clone(), keeper));
                         }
@@ -124,6 +133,7 @@ async fn serve(
 struct SettingsKeeper {
     session: Rc<Session>,
     path: PathBuf,
+    translator: Rc<Translator>,
 }
 
 impl SettingsKeeper {
@@ -157,6 +167,8 @@ async fn answer(
         Request::JournalText(wanted) => return Ok(journal::text(&wanted, &hardware::describe()).into()),
         Request::ForgetJournal => journal::forget(),
         Request::Settings => return Ok(serde_json::to_value(Settings::load(&keeper.path)?)?),
+        Request::HasTranslator => return Ok(keeper.translator.disk()?.is_some().into()),
+        Request::DownloadTranslator => keeper.translator.download(client).await?,
         Request::ChangeSettings(changes) => keeper.change(changes).await?,
         Request::Overview => return Ok(keeper.session.overview().await),
         Request::ChangeApp { package, change } => {

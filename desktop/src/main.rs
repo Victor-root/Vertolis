@@ -34,6 +34,7 @@ mod session;
 mod settings;
 mod shell;
 mod text;
+mod translator;
 mod waiting;
 
 use std::os::windows::io::AsRawHandle;

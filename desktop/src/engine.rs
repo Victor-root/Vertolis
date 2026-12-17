@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::process::ExitStatus;
 use std::process::Stdio;
 
@@ -31,7 +32,10 @@ const SERIAL_PORTS: std::ops::RangeInclusive<u32> = 1..=20;
 const LOG_PORT: u32 = 3;
 const LOG_LEVEL: &str = "warn";
 const KERNEL_PARAMETERS: &str = "audit=1 panic=-1 8250.nr_uarts=1 binder.impl=rust cma=0 \
-    firmware_class.path=/first_stage_ramdisk/system/etc/firmware/ loop.max_part=7 init=/init bootconfig";
+    firmware_class.path=/first_stage_ramdisk/system/etc/firmware/ loop.max_part=7 init=/init";
+/// The tables of disks that the image has. The second one adds the ARM translator.
+const DISKS: &str = "cf.f2fs.hctr2";
+const ARM_DISKS: &str = "vertolis_arm";
 const GPU: &str = "backend=gfxstream,context-types=gfxstream-vulkan:gfxstream-composer,egl=false,gles=false,\
     glx=false,surfaceless=false,vulkan=true,wsi=vk,audio-device-mode=one-global";
 /// Read by the window manager added to the engine.
@@ -40,6 +44,10 @@ const WINDOW_OWNER: &str = "VERTOLIS_WINDOW_OWNER";
 const SHARED_NETWORK: &str = "VERTOLIS_SHARED_NETWORK";
 /// Software drivers return memory that the virtual machine cannot map unless gfxstream allocates it.
 const SOFTWARE_VULKAN: &str = "renderer-features=VulkanAllocateHostMemory:enabled,";
+
+fn read_only(disk: &Path) -> String {
+    format!("path={},ro=true,sparse=false", disk.display())
+}
 
 /// The virtual machine. Windows ends it with this program, even if this program crashes.
 pub struct Engine {
@@ -53,6 +61,7 @@ impl Engine {
         installed: &Installed,
         user: &User,
         settings: &Settings,
+        translator: Option<&Path>,
         host_id: &str,
         window_owner: isize,
     ) -> Result<Self> {
@@ -78,11 +87,13 @@ impl Engine {
                 &settings.memory_mib.to_string(),
             ])
             .args(["--host-guid", host_id, "--cid", GUEST_CID])
-            .args([
-                "--block",
-                &format!("path={},ro=true,sparse=false", installed.system_disk.display()),
-            ])
+            .args(["--block", &read_only(&installed.system_disk)])
             .args(["--block", &format!("path={}", user.data_disk.display())])
+            .args(
+                translator
+                    .iter()
+                    .flat_map(|disk| ["--block".into(), read_only(disk)]),
+            )
             .args([
                 "--input",
                 &format!("multi-touch[path=nil,width={width},height={height}]"),
@@ -93,7 +104,11 @@ impl Engine {
             } else {
                 &installed.ramdisk
             })
-            .args(["-p", KERNEL_PARAMETERS]);
+            .arg("-p")
+            .arg(format!(
+                "{KERNEL_PARAMETERS} androidboot.fstab_suffix={} bootconfig",
+                if translator.is_some() { ARM_DISKS } else { DISKS }
+            ));
         for port in SERIAL_PORTS {
             let output = match port {
                 LOG_PORT => format!("type=namedpipe,path={android_log}"),

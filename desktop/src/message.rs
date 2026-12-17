@@ -66,6 +66,10 @@ pub enum Request {
     JournalText(Wanted),
     ForgetJournal,
     Settings,
+    /// Whether the translator of ARM apps is on this computer.
+    HasTranslator,
+    /// Answered by several replies.
+    DownloadTranslator,
     /// Replaces some of the settings.
     ChangeSettings(serde_json::Map<String, serde_json::Value>),
     Status,
@@ -75,7 +79,7 @@ pub enum Request {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Reply {
-    /// The part of the file that Android has received, from 0 to 1.
+    /// The part of the file that has been transferred, from 0 to 1.
     Progress(f64),
     /// What the file contains. The client answers with a `Decision`.
     Package(serde_json::Value),
