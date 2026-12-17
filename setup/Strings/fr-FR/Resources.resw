@@ -501,4 +501,22 @@
   <data name="TurnOffAnyway" xml:space="preserve">
     <value>Désactiver quand même</value>
   </data>
+  <data name="OpenInWindow" xml:space="preserve">
+    <value>Ouvrir dans une fenêtre</value>
+  </data>
+  <data name="ShowHere" xml:space="preserve">
+    <value>Afficher ici</value>
+  </data>
+  <data name="AndroidIsHere" xml:space="preserve">
+    <value>Android est affiché ici.</value>
+  </data>
+  <data name="AppIsInWindow" xml:space="preserve">
+    <value>Une application est ouverte dans sa propre fenêtre.</value>
+  </data>
+  <data name="AndroidIsElsewhere" xml:space="preserve">
+    <value>Android est ouvert dans une autre fenêtre.</value>
+  </data>
+  <data name="AndroidIsOn" xml:space="preserve">
+    <value>Android est allumé.</value>
+  </data>
 </root>

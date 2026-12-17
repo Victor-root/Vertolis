@@ -501,4 +501,22 @@
   <data name="TurnOffAnyway" xml:space="preserve">
     <value>Turn off anyway</value>
   </data>
+  <data name="OpenInWindow" xml:space="preserve">
+    <value>Open in a window</value>
+  </data>
+  <data name="ShowHere" xml:space="preserve">
+    <value>Show here</value>
+  </data>
+  <data name="AndroidIsHere" xml:space="preserve">
+    <value>Android is shown here.</value>
+  </data>
+  <data name="AppIsInWindow" xml:space="preserve">
+    <value>An app is open in its own window.</value>
+  </data>
+  <data name="AndroidIsElsewhere" xml:space="preserve">
+    <value>Android is open in another window.</value>
+  </data>
+  <data name="AndroidIsOn" xml:space="preserve">
+    <value>Android is on.</value>
+  </data>
 </root>

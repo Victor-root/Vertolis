@@ -9,6 +9,7 @@ internal sealed record Overview(
     bool IsStarting,
     bool IsStopping,
     bool IsPhoneOpen,
+    bool IsPhoneHere,
     string? Front,
     IReadOnlyList<InstalledApp> Apps)
 {
@@ -22,6 +23,7 @@ internal sealed record Overview(
             (bool)answer["starting"]!,
             (bool)answer["stopping"]!,
             (bool)answer["phone"]!,
+            (bool?)answer["home"] ?? false,
             (string?)answer["front"],
             [.. answer["apps"]!.AsArray().Select(app => InstalledApp.From(app!))]);
     }

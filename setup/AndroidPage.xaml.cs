@@ -9,20 +9,28 @@ namespace Vertolis.Setup;
 /// <summary>The whole phone: how it looks, its screen, and the button that opens it.</summary>
 internal sealed partial class AndroidPage : Page
 {
-    private const double LargestWidth = 400;
-    private const double LargestHeight = 560;
-    /// <summary>How much smaller than its real size a phone is drawn.</summary>
-    private const double PreviewScale = 0.72;
+    /// <summary>Room around the phone, for its shadow and the edges of the page.</summary>
+    private const double PreviewMargin = 24;
+    private const double SmallestHeight = 360;
     private const double SmallSide = 280;
     private const double NarrowPage = 820;
     private const int MostIcons = 4;
     private const double IconSize = 44;
+    private const string OtherWindowGlyph = "\uE8A7";
+    private const string ReadyGlyph = "\uE8EA";
     private static readonly Duration Change = new(TimeSpan.FromMilliseconds(250));
+    private static readonly TimeSpan ReportPause = TimeSpan.FromMilliseconds(20);
 
     private readonly Dictionary<string, Button> cards = [];
     private string shownIcons = "";
     private string? format;
     private bool isAsking;
+    private bool isShown;
+    /// <summary>The place of the screen that the background program knows, and the newest one.</summary>
+    private JsonNode? reportedPlace;
+    private JsonNode? place;
+    private bool isReporting;
+    private TaskCompletionSource shown = new();
 
     public AndroidPage()
     {
@@ -35,7 +43,40 @@ internal sealed partial class AndroidPage : Page
         {
             AddCard(choice, index);
         }
+        OpenInWindowText.Text = Texts.Get("OpenInWindow");
+        ToolTipService.SetToolTip(OpenInWindow, Texts.Get("OpenInWindow"));
+        ShowHere.Content = Texts.Get("ShowHere");
         SizeChanged += (_, args) => Arrange(args.NewSize.Width < NarrowPage);
+        LayoutUpdated += (_, _) => ReportPlace();
+        Scroller.SizeChanged += (_, _) => FitPhone();
+        Loaded += (_, _) =>
+        {
+            isShown = true;
+            FitPhone();
+            ReportPlace();
+            shown.TrySetResult();
+        };
+        Unloaded += (_, _) =>
+        {
+            isShown = false;
+            shown = new TaskCompletionSource();
+            ReportPlace();
+        };
+    }
+
+    /// <summary>The main window, as Windows knows it.</summary>
+    public nint Host { get; set; }
+
+    /// <summary>Until the background program knows where the screen is, so that Android opens there.</summary>
+    public async Task ReportPlaceAsync()
+    {
+        await shown.Task;
+        UpdateLayout();
+        ReportPlace();
+        while (isReporting || !JsonNode.DeepEquals(place, reportedPlace))
+        {
+            await Task.Delay(ReportPause);
+        }
     }
 
     public async void Read()
@@ -55,22 +96,93 @@ internal sealed partial class AndroidPage : Page
     {
         Time.Text = Units.Now();
         Day.Text = Units.Today();
+        var isHere = overview.IsPhoneOpen && overview.IsPhoneHere;
+        var isElsewhere = overview.IsPhoneOpen && !isHere || !overview.IsPhoneOpen && overview.Front is not null;
         Stop.Visibility = overview.IsRunning ? Visibility.Visible : Visibility.Collapsed;
+        Open.Visibility = isHere ? Visibility.Collapsed : Visibility.Visible;
+        // Beside the main button, the picture alone says what it does.
+        OpenInWindowText.Visibility = isHere ? Visibility.Visible : Visibility.Collapsed;
         var isChanging = overview.IsStarting || overview.IsStopping;
         var isBusy = isAsking || isChanging;
-        Open.IsEnabled = Stop.IsEnabled = !isBusy;
-        Open.Content = Texts.Get(overview.IsPhoneOpen ? "ShowAndroid" : "OpenAndroid");
+        Open.IsEnabled = OpenInWindow.IsEnabled = Stop.IsEnabled = ShowHere.IsEnabled = !isBusy;
+        Open.Content = Texts.Get(overview.IsRunning ? "ShowHere" : "OpenAndroid");
         Activity.IsActive = isChanging;
         Activity.Visibility = isChanging ? Visibility.Visible : Visibility.Collapsed;
         State.Text = Texts.Get(overview switch
         {
             { IsStarting: true } => "AndroidStarts",
             { IsStopping: true } => "AndroidStops",
+            _ when isHere => "AndroidIsHere",
             { IsPhoneOpen: true } => "AndroidIsOpen",
+            _ when isElsewhere => "AppIsInWindow",
             { IsRunning: true } => "AndroidIsReady",
             _ => "AndroidIsOff",
         });
+        ShowNotice(overview.IsStarting, overview.IsRunning && !isHere && !overview.IsStopping, isElsewhere);
         await ShowIconsAsync([.. overview.Apps.Take(MostIcons)]);
+    }
+
+    /// <summary>Over the screen, what Android does while it is not shown here.</summary>
+    private void ShowNotice(bool isStarting, bool isRunning, bool isElsewhere)
+    {
+        Notice.Visibility = isStarting || isRunning ? Visibility.Visible : Visibility.Collapsed;
+        NoticeRing.IsActive = isStarting;
+        NoticeRing.Visibility = isStarting ? Visibility.Visible : Visibility.Collapsed;
+        NoticeIcon.Visibility = ShowHere.Visibility = isStarting ? Visibility.Collapsed : Visibility.Visible;
+        NoticeIcon.Glyph = isElsewhere ? OtherWindowGlyph : ReadyGlyph;
+        NoticeText.Text = Texts.Get(isStarting ? "AndroidStarts" : isElsewhere ? "AndroidIsElsewhere" : "AndroidIsOn");
+    }
+
+    /// <summary>Sends the newest place, one after the other so that none overtakes another.</summary>
+    private async void ReportPlace()
+    {
+        place = isShown && Host != 0 && XamlRoot is { } root ? Place(root.RasterizationScale) : null;
+        if (isReporting)
+        {
+            return;
+        }
+        isReporting = true;
+        while (!JsonNode.DeepEquals(place, reportedPlace))
+        {
+            var sent = place?.DeepClone();
+            try
+            {
+                await BackgroundProgram.AskAsync(new JsonObject { ["type"] = "home", ["place"] = sent?.DeepClone() });
+            }
+            catch (Exception e) when (e is IOException or TimeoutException or InvalidOperationException)
+            {
+                // The background program may be ending. It knows no place when it starts again.
+                reportedPlace = null;
+                break;
+            }
+            reportedPlace = sent;
+        }
+        isReporting = false;
+    }
+
+    /// <summary>In pixels from the corner of the inside of the main window.</summary>
+    private JsonObject Place(double scale)
+    {
+        JsonObject Pixels(FrameworkElement element)
+        {
+            var bounds = element.TransformToVisual(null)
+                .TransformBounds(new Windows.Foundation.Rect(0, 0, element.ActualWidth, element.ActualHeight));
+            return new JsonObject
+            {
+                ["x"] = (int)Math.Round(bounds.X * scale),
+                ["y"] = (int)Math.Round(bounds.Y * scale),
+                ["width"] = (int)Math.Round(bounds.Width * scale),
+                ["height"] = (int)Math.Round(bounds.Height * scale),
+            };
+        }
+
+        return new JsonObject
+        {
+            ["window"] = Host,
+            ["screen"] = Pixels(Display),
+            ["visible"] = Pixels(Scroller),
+            ["radius"] = (int)Math.Round(Display.CornerRadius.TopLeft * scale),
+        };
     }
 
     private async Task ShowIconsAsync(IReadOnlyList<InstalledApp> apps)
@@ -154,10 +266,26 @@ internal sealed partial class AndroidPage : Page
         Resize(Format.All.First(choice => choice.Name == name), isFirst);
     }
 
-    /// <summary>The drawing takes the shape of the screen, at most as large as its place.</summary>
+    /// <summary>The size of the page decides the size of the phone.</summary>
+    private void FitPhone()
+    {
+        if (format is { } name)
+        {
+            Resize(Format.All.First(choice => choice.Name == name), atOnce: true);
+        }
+    }
+
+    /// <summary>The drawing takes the shape of the screen, as large as its place allows.</summary>
     private void Resize(Format choice, bool atOnce)
     {
-        var scale = Math.Min(PreviewScale, Math.Min(LargestWidth / choice.Width, LargestHeight / choice.Height));
+        // Until the page has its size, the phone keeps its own.
+        if (Scroller.ActualHeight == 0)
+        {
+            return;
+        }
+        var largestWidth = Math.Max(SmallSide, Preview.ActualWidth - 2 * PreviewMargin);
+        var largestHeight = Math.Max(SmallestHeight, Scroller.ActualHeight - Columns.Padding.Top - Columns.Padding.Bottom - 2 * PreviewMargin);
+        var scale = Math.Min(largestWidth / choice.Width, largestHeight / choice.Height);
         var (width, height) = (choice.Width * scale, choice.Height * scale);
         Device.CornerRadius = new CornerRadius(choice.Name == "tv" ? 8 : width < height * 0.6 ? 34 : 20);
         Display.CornerRadius = new CornerRadius(choice.Name == "tv" ? 3 : width < height * 0.6 ? 27 : 14);
@@ -202,17 +330,27 @@ internal sealed partial class AndroidPage : Page
         Grid.SetColumnSpan(Preview, isNarrow ? 2 : 1);
     }
 
-    private void OnOpen(object sender, RoutedEventArgs e) => Ask("open_phone");
+    private void OnOpen(object sender, RoutedEventArgs e) => OpenPhone(atHome: true);
 
-    private void OnStop(object sender, RoutedEventArgs e) => Ask("stop");
+    private void OnShowHere(object sender, RoutedEventArgs e) => OpenPhone(atHome: true);
 
-    private async void Ask(string request)
+    private void OnOpenInWindow(object sender, RoutedEventArgs e) => OpenPhone(atHome: false);
+
+    private async void OpenPhone(bool atHome)
+    {
+        await ReportPlaceAsync();
+        Ask(new JsonObject { ["type"] = "open_phone", ["at_home"] = atHome });
+    }
+
+    private void OnStop(object sender, RoutedEventArgs e) => Ask(new JsonObject { ["type"] = "stop" });
+
+    private async void Ask(JsonObject request)
     {
         isAsking = true;
-        Open.IsEnabled = Stop.IsEnabled = false;
+        Open.IsEnabled = OpenInWindow.IsEnabled = Stop.IsEnabled = ShowHere.IsEnabled = false;
         try
         {
-            await BackgroundProgram.AskAsync(new JsonObject { ["type"] = request });
+            await BackgroundProgram.AskAsync(request);
             Failure.IsOpen = false;
         }
         catch (Exception e)
@@ -220,7 +358,7 @@ internal sealed partial class AndroidPage : Page
             ShowFailure(e);
         }
         isAsking = false;
-        Open.IsEnabled = Stop.IsEnabled = true;
+        Open.IsEnabled = OpenInWindow.IsEnabled = Stop.IsEnabled = ShowHere.IsEnabled = true;
     }
 
     private void ShowFailure(Exception e)

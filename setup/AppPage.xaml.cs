@@ -19,10 +19,13 @@ internal sealed partial class AppPage : Page
     private string? iconOf;
     private bool opensInPhone = true;
     private bool isRunning;
+    private readonly Func<Task> showHome;
 
-    public AppPage()
+    /// <param name="showHome">Shows the page of the phone, where the app then opens.</param>
+    public AppPage(Func<Task> showHome)
     {
         InitializeComponent();
+        this.showHome = showHome;
         Open.Content = Texts.Get("Open");
         OpenInPhone.Text = Texts.Get("InPhone");
         OpenInWindow.Text = Texts.Get("InWindow");
@@ -162,8 +165,14 @@ internal sealed partial class AppPage : Page
 
     private void OnOpenInWindow(object sender, RoutedEventArgs e) => Launch(false);
 
-    private void Launch(bool inPhone) =>
+    private async void Launch(bool inPhone)
+    {
+        if (inPhone)
+        {
+            await showHome();
+        }
         Run("launch", null, new JsonObject { ["place"] = inPhone ? "phone" : "window" });
+    }
 
     private void OnForceStop(object sender, RoutedEventArgs e) => Run("force_stop", "IsStopped");
 

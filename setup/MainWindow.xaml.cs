@@ -13,13 +13,13 @@ internal sealed partial class MainWindow : Window
     private static readonly TimeSpan RefreshPause = TimeSpan.FromSeconds(1);
 
     private readonly AndroidPage android = new();
-    private readonly AppPage appPage = new();
+    private readonly AppPage appPage;
     private readonly InstallPage install = new();
     private readonly JournalPage journal = new();
     private readonly SettingsPage settings;
     private readonly DispatcherTimer refresh = new() { Interval = RefreshPause };
     private readonly Dictionary<string, AppItem> items = [];
-    private Overview overview = new("", false, false, false, false, null, []);
+    private Overview overview = new("", false, false, false, false, false, null, []);
     private bool isReading;
 
     public MainWindow()
@@ -32,6 +32,12 @@ internal sealed partial class MainWindow : Window
         JournalItem.Content = Texts.Get("Journal");
         SettingsItem.Content = Texts.Get("Settings");
         settings = new SettingsPage(follow => Accent.Use(follow, Root));
+        android.Host = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        appPage = new AppPage(async () =>
+        {
+            Pages.SelectedItem = AndroidItem;
+            await android.ReportPlaceAsync();
+        });
         Pages.SelectedItem = AndroidItem;
         refresh.Tick += async (_, _) => await ReadAsync();
         VisibilityChanged += (_, args) =>
