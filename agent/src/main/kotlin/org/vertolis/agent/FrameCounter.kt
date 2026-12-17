@@ -1,6 +1,8 @@
 package org.vertolis.agent
 
 import android.content.Context
+import android.content.res.Configuration
+import android.content.res.Resources
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
@@ -54,7 +56,15 @@ class FrameCounter(private val context: Context) {
         }.also { REGISTER.invoke(windows, counted, executor, it) }
     }
 
-    private fun label() = TextView(context).apply {
+    private inner class Label : TextView(context) {
+        /** The system bars come and go with the whole phone. */
+        override fun onConfigurationChanged(configuration: Configuration) {
+            super.onConfigurationChanged(configuration)
+            if (isAttachedToWindow) windows.updateViewLayout(this, parameters())
+        }
+    }
+
+    private fun label() = Label().apply {
         setTextSize(TypedValue.COMPLEX_UNIT_DIP, TEXT_SIZE)
         setTextColor(TEXT_COLOR)
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -78,7 +88,7 @@ class FrameCounter(private val context: Context) {
         title = "VertolisFrames"
         gravity = Gravity.TOP or Gravity.END
         x = pixels(MARGIN)
-        y = pixels(MARGIN)
+        y = pixels(MARGIN) + context.resources.getDimensionPixelSize(STATUS_BAR_HEIGHT)
     }
 
     private fun pixels(size: Int) =
@@ -88,6 +98,8 @@ class FrameCounter(private val context: Context) {
         /** `WindowManager.LayoutParams.TYPE_SYSTEM_OVERLAY`, deprecated for other apps only. */
         const val TYPE_SYSTEM_OVERLAY = 2006
 
+        val STATUS_BAR_HEIGHT = Resources.getSystem().getIdentifier("status_bar_height", "dimen", "android")
+
         // In dp.
         const val TEXT_SIZE = 13f
         const val MIN_WIDTH = 40
@@ -95,8 +107,8 @@ class FrameCounter(private val context: Context) {
         const val RADIUS = 12
         const val MARGIN = 10
 
-        val TEXT_COLOR = Color.rgb(0x6F, 0xE3, 0xA4)
-        val BACKGROUND_COLOR = Color.argb(0xB8, 0x06, 0x2A, 0x1E)
+        val TEXT_COLOR = Color.rgb(0x8C, 0xF2, 0xBA)
+        val BACKGROUND_COLOR = Color.argb(0xEB, 0x05, 0x20, 0x17)
 
         // These methods are not in the public SDK.
         val REGISTER = WindowManager::class.java.getMethod(

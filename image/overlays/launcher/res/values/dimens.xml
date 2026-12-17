@@ -2,4 +2,7 @@
     <!-- There is no search app for the bar under the icons. -->
     <dimen name="qsb_widget_height">0dp</dimen>
     <dimen name="qsb_shadow_height">0dp</dimen>
+
+    <!-- Otherwise the navigation buttons of small tablets cover the icons beside them. -->
+    <dimen name="taskbar_button_margin_6_5">32dp</dimen>
 </resources>

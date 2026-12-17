@@ -21,6 +21,7 @@ import android.os.Process
 import android.os.SystemClock
 import android.os.UserHandle
 import android.util.DisplayMetrics
+import android.view.Display
 import android.view.SurfaceControl
 import android.view.WindowManagerGlobal
 import android.window.DisplayAreaInfo
@@ -91,6 +92,8 @@ class DesktopWindows(private val context: Context) {
     fun start() {
         handler.post {
             useSystemBars(false)
+            // Android remembers the size of the phone that it showed before it stopped.
+            WindowManagerGlobal.getWindowManagerService().clearForcedDisplaySize(Display.DEFAULT_DISPLAY)
             takeAreas()
             ActivityTaskManager.getService().registerTaskStackListener(stackListener)
         }

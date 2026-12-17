@@ -93,6 +93,8 @@ REMOVED_FROM_PRODUCT = (
 # Google's image announces ARM apps without the translator that they need.
 UNSUPPORTED_PROCESSOR = ",arm64-v8a"
 
+# Android prefers its own value for one of these screens to the general one of an overlay.
+SCREENS = ("land", "sw600dp", "sw720dp", "sw900dp", "sw1500dp-110dpi", "sw1900dp-90dpi")
 OVERLAYS = ("framework", "launcher", "settings", "systemui")
 # This one is turned off while the desktop shows the whole phone. It has a partition of its own, as these
 # settings replace the ones that the overlays of a partition have by themselves.
@@ -304,7 +306,10 @@ def sign(build_tools, unsigned, signed):
 
 
 def build_overlay(build_tools, framework, name, work):
-    source, compiled, linked = HERE / "overlays" / name, work / f"{name}.zip", work / f"{name}.apk"
+    source, compiled, linked = work / f"{name}-overlay", work / f"{name}.zip", work / f"{name}.apk"
+    shutil.copytree(HERE / "overlays" / name, source)
+    for screen in SCREENS:
+        shutil.copytree(source / "res/values", source / f"res/values-{screen}")
     run(build_tools / "aapt2", "compile", "--dir", source / "res", "-o", compiled)
     run(build_tools / "aapt2", "link", "-o", linked, "--manifest", source / "AndroidManifest.xml",
         "-I", framework, "--min-sdk-version", 37, "--target-sdk-version", 37,
