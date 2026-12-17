@@ -40,10 +40,14 @@ use crate::journal;
 use crate::keyboard::Keymap;
 use crate::library::Library;
 use crate::network::SharedPorts;
+use crate::notifications::Notification;
+use crate::notifications::Notifications;
+use crate::notifications::Reaction;
 use crate::paths;
 use crate::preferences::Preferences;
 use crate::settings::Settings;
 use crate::shell;
+use crate::text::Text;
 
 const MAIN_DISPLAY: u32 = 0;
 /// Dots per inch at a scale of 100 %.
@@ -65,6 +69,7 @@ pub struct Session {
     phone_format: Cell<Format>,
     window_size: Cell<WindowSize>,
     adb: RefCell<Option<Adb>>,
+    notifications: RefCell<Notifications>,
     ports: Mutex<SharedPorts>,
 }
 
@@ -91,7 +96,14 @@ struct Display {
 }
 
 impl Session {
-    pub fn new(desktop: Desktop, icons: PathBuf, library: Library, settings: &Settings) -> Self {
+    pub fn new(
+        desktop: Desktop,
+        icons: PathBuf,
+        library: Library,
+        settings: &Settings,
+        notifications: Notifications,
+    ) -> Self {
+        desktop.share_clipboard(settings.shared_clipboard);
         Self {
             desktop,
             icons,
@@ -104,6 +116,7 @@ impl Session {
             phone_format: Cell::new(settings.phone_format),
             window_size: Cell::new(settings.window_size),
             adb: RefCell::default(),
+            notifications: RefCell::new(notifications),
             ports: Mutex::default(),
         }
     }
@@ -188,6 +201,9 @@ impl Session {
                     News::Window(content) => session.update(content).await,
                     News::Apps(list) => drop(apps.send_replace(list)),
                     News::Link(link) => shell::open_link(&link),
+                    News::Notification(notification) => session.notify(&notification),
+                    News::NotificationGone(key) => session.notifications.borrow_mut().hide(&key),
+                    News::Copied(copied) => session.desktop.copy(copied),
                     News::Ports(ports) => session.ports.lock().await.follow(&ports, &messenger).await,
                 }
             }
@@ -216,6 +232,7 @@ impl Session {
     pub fn end(&self) {
         self.state.take();
         self.adb.take();
+        self.notifications.borrow_mut().clear();
         self.desktop.forget();
     }
 
@@ -532,6 +549,7 @@ impl Session {
     pub async fn use_settings(&self, settings: &Settings) -> Result<()> {
         let has_other_format = self.phone_format.replace(settings.phone_format) != settings.phone_format;
         self.window_size.set(settings.window_size);
+        self.desktop.share_clipboard(settings.shared_clipboard);
         let Ok(agent) = self.agent() else {
             return Ok(());
         };
@@ -541,6 +559,50 @@ impl Session {
             true => self.open_phone().await,
             false => Ok(()),
         }
+    }
+
+    /// What the user already sees needs no notification.
+    fn notify(&self, notification: &Notification) {
+        let front = self.read(MAIN_DISPLAY, |known| known.package.clone());
+        if self.desktop.is_in_front() && front.as_deref() == Some(&notification.package) {
+            return;
+        }
+        match self.notifications.borrow_mut().show(notification) {
+            Ok(()) => log::info!("{} notifies", notification.package),
+            Err(e) => log::warn!("a notification of {} is lost: {e}", notification.package),
+        }
+    }
+
+    /// Follows what the user does with the notifications, for the life of the program.
+    pub async fn react(self: Rc<Self>, mut reactions: UnboundedReceiver<Reaction>) {
+        while let Some(reaction) = reactions.recv().await {
+            let Ok(agent) = self.agent() else {
+                continue;
+            };
+            if matches!(reaction, Reaction::Open(_)) && self.has_phone() {
+                self.desktop.show(MAIN_DISPLAY, self.phone()).await;
+            }
+            if let Err(e) = agent.react(&reaction).await {
+                log::warn!("the notification was not followed: {e:#}");
+            }
+        }
+    }
+
+    /// Installs apps, and gives the other files to Android.
+    async fn take_files(&self, agent: Agent, files: Vec<PathBuf>) -> Result<()> {
+        let mut is_copied = false;
+        for file in files {
+            if shell::is_android_app(&file) {
+                shell::install(&file)?;
+            } else if file.is_file() {
+                agent.save_file(&file).await?;
+                is_copied = true;
+            }
+        }
+        if is_copied {
+            agent.say(Text::InDownloads.localized()).await?;
+        }
+        Ok(())
     }
 
     async fn use_adb(&self, wanted: bool, agent: &Agent) {
@@ -626,6 +688,15 @@ impl Session {
             Event::KeyboardChanged(layout) => agent.use_keyboard(&Keymap::of(layout)).await?,
             Event::Text(text) => agent.type_text(&text).await?,
             Event::PreferencesChanged => agent.configure(&Preferences::current()).await?,
+            Event::Copied(copied) => agent.copy(&copied).await?,
+            Event::FilesDropped(files) => {
+                let session = self.clone();
+                spawn_local(async move {
+                    if let Err(e) = session.take_files(agent, files).await {
+                        log::error!("a file is lost: {e:#}");
+                    }
+                });
+            }
             Event::SessionEnding => {}
         }
         Ok(())

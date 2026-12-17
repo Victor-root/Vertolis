@@ -213,6 +213,7 @@ impl Library {
             icon: &icon,
             size: app.size,
         })?;
+        shell::register_notifications(&app.package, &app.label, &icon)?;
         let known = agent.manage("details", &app.package).await?;
         self.entries.insert(
             app.package.clone(),
@@ -241,6 +242,7 @@ impl Library {
             log::info!("{package} is gone");
             delete(&entry.shortcut)?;
             shell::unregister_uninstaller(package)?;
+            shell::unregister_notifications(package)?;
             delete(&self.icon(package))?;
             self.entries.remove(package);
         }

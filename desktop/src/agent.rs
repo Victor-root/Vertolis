@@ -33,12 +33,15 @@ use tokio::task::spawn_local;
 use tokio::time::timeout;
 
 use crate::app::App;
+use crate::clipboard::Copied;
 use crate::desktop::Area;
 use crate::desktop::Pointer;
 use crate::journal;
 use crate::keyboard::Keymap;
 use crate::library::InstalledApp;
 use crate::message;
+use crate::notifications::Notification;
+use crate::notifications::Reaction;
 use crate::preferences::Preferences;
 use crate::settings::Settings;
 
@@ -84,6 +87,15 @@ enum Incoming {
     Ports {
         ports: Vec<u16>,
     },
+    Notification(Notification),
+    NotificationGone {
+        key: String,
+    },
+    /// The user copied a text.
+    Clipboard {
+        text: String,
+        secret: bool,
+    },
     /// For the journal.
     Log {
         tag: String,
@@ -93,7 +105,6 @@ enum Incoming {
 }
 
 /// What Android tells without being asked.
-#[derive(Debug)]
 pub enum News {
     Window(WindowContent),
     /// All the apps of the user, after each change.
@@ -101,6 +112,10 @@ pub enum News {
     Link(String),
     /// All the ports of the apps, after each change.
     Ports(Vec<u16>),
+    Notification(Notification),
+    /// The key of one that Android does not show any more.
+    NotificationGone(String),
+    Copied(Copied),
 }
 
 /// The app in front on a display, if any.
@@ -184,6 +199,16 @@ async fn receive(mut reader: ReadHalf<NamedPipeServer>, pending: Pending, news: 
             Incoming::Ports { ports } => {
                 let _ = news.send(News::Ports(ports));
             }
+            Incoming::Notification(notification) => {
+                let _ = news.send(News::Notification(notification));
+            }
+            Incoming::NotificationGone { key } => {
+                let _ = news.send(News::NotificationGone(key));
+            }
+            Incoming::Clipboard { text, secret } => {
+                let is_secret = secret;
+                let _ = news.send(News::Copied(Copied { text, is_secret }));
+            }
             Incoming::Log { tag, level, message } => {
                 let tag = LOG_TAGS.iter().find(|known| **known == tag).unwrap_or(&"agent");
                 journal::remember(tag, level.parse().unwrap_or(Level::Info), &message);
@@ -225,6 +250,8 @@ impl Agent {
             "frame_counter": settings.frame_counter,
             "adb": settings.adb,
             "shared_network": settings.shared_network,
+            "shared_clipboard": settings.shared_clipboard,
+            "notifications": settings.notifications,
         }))
         .await
     }
@@ -312,11 +339,38 @@ impl Agent {
 
     /// Sends a file on a connection of its own and returns what Android found in it. The file then has an
     /// `id` there, until it is discarded.
-    pub async fn receive(&self, mut file: File, progress: watch::Sender<f64>) -> Result<Value> {
+    pub async fn receive(&self, file: File, progress: watch::Sender<f64>) -> Result<Value> {
+        self.send_file(file, json!({"type": "receive"}), progress).await
+    }
+
+    /// Puts a file in the downloads of Android, under this name or a close one.
+    pub async fn save_file(&self, path: &Path) -> Result<()> {
+        let name = path
+            .file_name()
+            .context("this file has no name")?
+            .to_string_lossy();
+        let request = json!({"type": "save_file", "name": name});
+        self.send_file(File::open(path).await?, request, watch::Sender::new(0.0))
+            .await
+            .map(drop)
+    }
+
+    /// Shows a short message over the app in front.
+    pub async fn say(&self, text: &str) -> Result<()> {
+        self.tell(json!({"type": "say", "text": text})).await
+    }
+
+    async fn send_file(
+        &self,
+        mut file: File,
+        mut request: Value,
+        progress: watch::Sender<f64>,
+    ) -> Result<Value> {
         let size = file.metadata().await?.len();
         let port = self.next_port();
         let mut pipe = listen(&self.host_id, port)?;
-        let request = json!({"type": "receive", "port": port, "size": size});
+        request["port"] = port.into();
+        request["size"] = size.into();
         let transfer = async {
             pipe.connect().await?;
             let mut buffer = vec![0; TRANSFER_BUFFER];
@@ -347,6 +401,19 @@ impl Agent {
             .await?;
         timeout(REQUEST_TIMEOUT, pipe.connect()).await??;
         Ok(pipe)
+    }
+
+    pub async fn copy(&self, copied: &Copied) -> Result<()> {
+        self.tell(json!({"type": "clipboard", "text": copied.text, "secret": copied.is_secret}))
+            .await
+    }
+
+    pub async fn react(&self, reaction: &Reaction) -> Result<()> {
+        let (kind, key) = match reaction {
+            Reaction::Open(key) => ("open_notification", key),
+            Reaction::Dismiss(key) => ("dismiss_notification", key),
+        };
+        self.order(json!({"type": kind, "key": key})).await
     }
 
     /// Makes this public key the only one that adb accepts.

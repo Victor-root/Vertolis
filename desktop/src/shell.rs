@@ -191,6 +191,36 @@ pub fn unregister_uninstaller(package: &str) -> Result<()> {
     delete_key(&uninstaller_key(package))
 }
 
+/// Gives the notifications of an app its name and its icon, even without a shortcut.
+pub fn register_notifications(package: &str, label: &str, icon: &Path) -> Result<()> {
+    let key = notifications_key(package);
+    set_text(&key, "DisplayName", label)?;
+    set_text(&key, "IconUri", &icon.display().to_string())
+}
+
+pub fn unregister_notifications(package: &str) -> Result<()> {
+    delete_key(&notifications_key(package))
+}
+
+fn notifications_key(package: &str) -> String {
+    format!(r"{CLASSES}\AppUserModelId\{}", app_id(package))
+}
+
+/// Opens the window that installs an app.
+pub fn install(file: &Path) -> Result<()> {
+    std::process::Command::new(paths::setup_program()?)
+        .arg(file)
+        .spawn()
+        .context("the installation cannot start")?;
+    Ok(())
+}
+
+pub fn is_android_app(file: &Path) -> bool {
+    file.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| FILE_EXTENSIONS.contains(&format!(".{}", extension.to_lowercase()).as_str()))
+}
+
 /// Opens Android apps with a double click, for this user.
 pub fn register_file_types() -> Result<()> {
     let program = paths::setup_program()?.display().to_string();

@@ -9,6 +9,7 @@ pub enum Text {
     AndroidApp,
     CannotOpen,
     ClosingAndroid,
+    InDownloads,
     NoVirtualization,
 }
 
@@ -26,6 +27,7 @@ impl Text {
                 "Android is shutting down safely.",
                 "Android est en cours d'arrêt.",
             ),
+            Self::InDownloads => ("Copied to the downloads", "Copié dans les téléchargements"),
             Self::NoVirtualization => (
                 "Virtualization is not available. The Windows Hypervisor Platform feature must be turned on \
                  in Windows, and virtualization (SVM or VT-x) in the BIOS of the computer.",

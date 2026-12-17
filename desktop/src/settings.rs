@@ -41,6 +41,10 @@ pub struct Settings {
     pub adb: bool,
     /// Keeps Android on without any open app, to receive notifications.
     pub keep_running: bool,
+    /// Shows the notifications of the apps in Windows.
+    pub notifications: bool,
+    /// What is copied on one side can be pasted on the other.
+    pub shared_clipboard: bool,
     pub idle_minutes: u64,
     pub right_click_goes_back: bool,
     /// Holding the left button moves the content of an app, as a finger does.
@@ -65,6 +69,8 @@ impl Default for Settings {
             root: false,
             adb: false,
             keep_running: false,
+            notifications: true,
+            shared_clipboard: true,
             idle_minutes: 10,
             right_click_goes_back: true,
             drag_scrolls: true,

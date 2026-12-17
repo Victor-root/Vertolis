@@ -37,10 +37,14 @@ use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_RelaunchCommand;
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_RelaunchDisplayNameResource;
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_RelaunchIconResource;
+use windows::Win32::System::DataExchange::AddClipboardFormatListener;
+use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Shutdown::ShutdownBlockReasonCreate;
 use windows::Win32::System::Shutdown::ShutdownBlockReasonDestroy;
 use windows::Win32::System::Threading::SetProcessShutdownParameters;
+use windows::Win32::UI::Accessibility::HWINEVENTHOOK;
+use windows::Win32::UI::Accessibility::SetWinEventHook;
 use windows::Win32::UI::HiDpi::AdjustWindowRectExForDpi;
 use windows::Win32::UI::HiDpi::GetDpiForMonitor;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
@@ -54,6 +58,8 @@ use windows::core::HSTRING;
 use windows::core::PCWSTR;
 use windows::core::w;
 
+use crate::clipboard;
+use crate::clipboard::Copied;
 use crate::format::Format;
 use crate::format::fit;
 use crate::keyboard::layout_of;
@@ -75,6 +81,8 @@ const WM_WHEEL: u32 = WM_APP + 4;
 const WM_KEYBOARD_CHANGED: u32 = WM_APP + 5;
 const WM_CHARACTER: u32 = WM_APP + 6;
 const WM_RESIZING: u32 = WM_APP + 7;
+/// What the engine sends with the names of files, one on each line.
+const FILES_DROPPED: usize = 1;
 // Sent to the engine.
 const WM_SHOW_PART: u32 = WM_APP + 32;
 // Sent by this program to its own window.
@@ -171,6 +179,9 @@ pub enum Event {
     /// Text that no key typed, such as an emoji.
     Text(String),
     PreferencesChanged,
+    /// There is a new text to paste in the app.
+    Copied(Copied),
+    FilesDropped(Vec<PathBuf>),
     /// Windows is closing and waits for `Desktop::ready_to_end`.
     SessionEnding,
 }
@@ -220,6 +231,8 @@ enum Command {
     Reveal(u32),
     ShowPart(u32, Option<Part>),
     Hide(u32),
+    Copy(Copied),
+    ShareClipboard(bool),
     Wait(Presentation, Arc<AtomicBool>),
     StopWaiting,
     Forget,
@@ -229,6 +242,7 @@ pub struct Desktop {
     owner: isize,
     commands: mpsc::Sender<Command>,
     ready_to_end: mpsc::Sender<()>,
+    is_in_front: Arc<AtomicBool>,
 }
 
 impl Desktop {
@@ -237,6 +251,8 @@ impl Desktop {
         let (commands, command_receiver) = mpsc::channel();
         let (ready_to_end, end_receiver) = mpsc::channel();
         let (events, event_receiver) = unbounded_channel();
+        let is_in_front = Arc::new(AtomicBool::new(false));
+        let shared_is_in_front = is_in_front.clone();
         std::thread::Builder::new()
             .name("desktop".into())
             .spawn(move || {
@@ -245,6 +261,9 @@ impl Desktop {
                     commands: command_receiver,
                     ready_to_end: end_receiver,
                     half_character: Cell::new(None),
+                    is_in_front: shared_is_in_front,
+                    shares_clipboard: Cell::new(false),
+                    clipboard_version: Cell::new(clipboard::version()),
                     windows: RefCell::new(Windows {
                         placements,
                         displays: HashMap::new(),
@@ -259,6 +278,7 @@ impl Desktop {
                 owner,
                 commands,
                 ready_to_end,
+                is_in_front,
             },
             event_receiver,
         ))
@@ -307,6 +327,20 @@ impl Desktop {
         let _ = self.ready_to_end.send(());
     }
 
+    /// Whether the user is busy with one of the windows.
+    pub fn is_in_front(&self) -> bool {
+        self.is_in_front.load(Ordering::Relaxed)
+    }
+
+    /// Gives Windows a text that was copied in an app.
+    pub fn copy(&self, copied: Copied) {
+        self.send(Command::Copy(copied));
+    }
+
+    pub fn share_clipboard(&self, wanted: bool) {
+        self.send(Command::ShareClipboard(wanted));
+    }
+
     pub fn wait(&self, app: Presentation) -> Waiting {
         let is_open = Arc::new(AtomicBool::new(true));
         self.send(Command::Wait(app, is_open.clone()));
@@ -347,6 +381,10 @@ struct WindowThread {
     ready_to_end: mpsc::Receiver<()>,
     /// The first half of a character that comes in two messages.
     half_character: Cell<Option<u16>>,
+    is_in_front: Arc<AtomicBool>,
+    shares_clipboard: Cell<bool>,
+    /// The last one that Android knows, or that does not concern it.
+    clipboard_version: Cell<u32>,
     /// Borrowed only by posted messages. Windows can deliver the others at any time.
     windows: RefCell<Windows>,
 }
@@ -358,6 +396,19 @@ impl WindowThread {
         // The window procedure needs it until the program ends.
         THREAD.set(Some(Box::leak(Box::new(self))));
         let _ = started.send(create_owner().context("cannot create the owner window"));
+        // SAFETY: the function stays valid, and Windows calls it from the loop below. Without it, only the
+        // clipboard does not follow.
+        unsafe {
+            SetWinEventHook(
+                EVENT_SYSTEM_FOREGROUND,
+                EVENT_SYSTEM_FOREGROUND,
+                None,
+                Some(foreground_changed),
+                0,
+                0,
+                WINEVENT_OUTOFCONTEXT,
+            )
+        };
         let mut message = MSG::default();
         // SAFETY: `message` outlives each call.
         while unsafe { GetMessageW(&mut message, None, 0, 0) }.as_bool() {
@@ -428,8 +479,30 @@ impl WindowThread {
             }
             WM_COMMANDS => {
                 for command in self.commands.try_iter() {
-                    self.windows.borrow_mut().execute(command);
+                    match command {
+                        Command::Copy(copied) => {
+                            // Another program may be using the clipboard. The text then stays in Android.
+                            let _ = clipboard::write(owner, &copied);
+                            self.clipboard_version.set(clipboard::version());
+                        }
+                        Command::ShareClipboard(wanted) => self.shares_clipboard.set(wanted),
+                        command => self.windows.borrow_mut().execute(command),
+                    }
                 }
+            }
+            WM_CLIPBOARDUPDATE => self.share_clipboard(owner),
+            WM_COPYDATA => {
+                // SAFETY: Windows passes a structure that is valid during the call, and its content too.
+                let names = unsafe {
+                    let data = &*(lparam.0 as *const COPYDATASTRUCT);
+                    let length = data.cbData as usize / size_of::<u16>();
+                    if data.dwData != FILES_DROPPED || length == 0 {
+                        return Some(LRESULT(0));
+                    }
+                    String::from_utf16_lossy(std::slice::from_raw_parts(data.lpData.cast(), length))
+                };
+                let files = names.split('\n').map(PathBuf::from).collect();
+                let _ = self.events.send(Event::FilesDropped(files));
             }
             WM_PREFERENCES_CHANGED => {
                 self.windows.borrow().apply_theme();
@@ -470,6 +543,52 @@ impl WindowThread {
     }
 }
 
+impl WindowThread {
+    /// Android gets what was copied only once the user comes to it.
+    fn share_clipboard(&self, owner: HWND) {
+        let version = clipboard::version();
+        if !self.shares_clipboard.get()
+            || !self.is_in_front.load(Ordering::Relaxed)
+            || self.clipboard_version.replace(version) == version
+        {
+            return;
+        }
+        if let Some(copied) = clipboard::read(owner) {
+            let _ = self.events.send(Event::Copied(copied));
+        }
+    }
+
+    fn follow_foreground(&self, front: HWND) {
+        let Ok(windows) = self.windows.try_borrow() else {
+            return;
+        };
+        let is_ours = windows
+            .displays
+            .values()
+            .any(|entry| entry.handle == Some(front.0 as isize));
+        self.is_in_front.store(is_ours, Ordering::Relaxed);
+        if is_ours {
+            self.share_clipboard(front);
+        }
+    }
+}
+
+extern "system" fn foreground_changed(
+    _hook: HWINEVENTHOOK,
+    _event: u32,
+    window: HWND,
+    _object: i32,
+    _child: i32,
+    _thread: u32,
+    _time: u32,
+) {
+    THREAD.with_borrow(|thread| {
+        if let Some(thread) = thread {
+            thread.follow_foreground(window);
+        }
+    });
+}
+
 fn create_owner() -> Result<isize> {
     // SAFETY: the class outlives the window, its procedure has the expected signature, and the strings
     // are static.
@@ -506,6 +625,8 @@ fn create_owner() -> Result<isize> {
             Some(instance),
             None,
         )?;
+        // Without it, Android only gets what was copied before the user came to it.
+        let _ = AddClipboardFormatListener(owner);
         Ok(owner.0 as isize)
     }
 }
@@ -590,6 +711,8 @@ impl Windows {
                 }
             }
             Command::Hide(display) => self.hide(display),
+            // They do not concern the windows.
+            Command::Copy(_) | Command::ShareClipboard(_) => {}
             Command::Wait(app, is_open) => {
                 self.stop_waiting();
                 // Without this window the app only opens later, with nothing to see until then.

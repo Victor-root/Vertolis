@@ -26,6 +26,7 @@ use crate::library::Library;
 use crate::message;
 use crate::message::Reply;
 use crate::message::Request;
+use crate::notifications::Notifications;
 use crate::paths::User;
 use crate::placement::Placements;
 use crate::session::Session;
@@ -54,18 +55,21 @@ pub async fn run() -> Result<()> {
     for line in hardware::describe().lines() {
         journal::remember("computer", Level::Info, line);
     }
+    let (notifications, reactions) = Notifications::new();
     let (desktop, events) = Desktop::start(Placements::load(user.windows.clone()))?;
     let session = Rc::new(Session::new(
         desktop,
         user.icons.clone(),
         Library::load(user.library.clone(), user.icons.clone())?,
         &settings,
+        notifications,
     ));
     let android = Rc::new(Mutex::new(Android::new(user, session.clone())?));
     let local = tokio::task::LocalSet::new();
     local
         .run_until(async move {
             tokio::task::spawn_local(session.clone().obey(events, android.clone()));
+            tokio::task::spawn_local(session.clone().react(reactions));
             let mut idle_check = interval(IDLE_CHECK);
             loop {
                 tokio::select! {
