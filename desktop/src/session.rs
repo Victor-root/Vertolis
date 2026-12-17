@@ -37,6 +37,7 @@ use crate::format::Format;
 use crate::format::WindowSize;
 use crate::format::fit;
 use crate::home::Home;
+use crate::home::same_proportions;
 use crate::journal;
 use crate::keyboard::Keymap;
 use crate::library::InstalledApp;
@@ -357,8 +358,11 @@ impl Session {
         .await;
         self.change(MAIN_DISPLAY, |known| known.is_held = false);
         match &opened {
-            Ok(()) => {
-                self.desktop.reveal(MAIN_DISPLAY);
+            Ok(is_ready) => {
+                // Otherwise its place in the main window is about to take the shape of the format.
+                if *is_ready {
+                    self.desktop.reveal(MAIN_DISPLAY);
+                }
                 log::info!("the phone opened in {} ms", started.elapsed().as_millis());
             }
             Err(_) => {
@@ -373,7 +377,7 @@ impl Session {
                 self.desktop.show_part(MAIN_DISPLAY, None);
             }
         }
-        opened
+        opened.map(drop)
     }
 
     pub async fn close_phone(&self) -> Result<()> {
@@ -399,15 +403,20 @@ impl Session {
         hidden
     }
 
-    /// Gives the phone the largest screen of its format that fits in the window.
-    async fn lay_phone_out(&self, agent: &Agent, display: u32, window: Area) -> Result<()> {
+    /// Gives the phone the largest screen of its format that fits in the window, and returns whether
+    /// it can be shown. In the main window, its place must first take the shape of the format.
+    async fn lay_phone_out(&self, agent: &Agent, display: u32, window: Area) -> Result<bool> {
         let Some(format) = self.read(display, |known| known.phone) else {
-            return Ok(());
+            return Ok(true);
         };
         let shape = format.size();
-        let (width, height) = fit(shape, (window.width as i32, window.height as i32));
+        let size = (window.width as i32, window.height as i32);
+        if self.read(display, |known| known.at_home) && !same_proportions(shape, size) {
+            return Ok(false);
+        }
+        let (width, height) = fit(shape, size);
         if width == 0 || height == 0 {
-            return Ok(());
+            return Ok(false);
         }
         let area = Area {
             width: width as u32,
@@ -416,7 +425,7 @@ impl Session {
             density: ANDROID_DPI * width as u32 / shape.0 as u32,
         };
         if self.read(display, |known| known.area) == Some(area) {
-            return Ok(());
+            return Ok(true);
         }
         log::info!("the phone gets {area:?}");
         agent.show_phone(display, area).await?;
@@ -426,7 +435,7 @@ impl Session {
             height: area.height as u16,
         };
         self.desktop.show_part(display, Some(part));
-        Ok(())
+        Ok(true)
     }
 
     fn agent(&self) -> Result<Agent> {
@@ -583,10 +592,14 @@ impl Session {
             known.wanted = Some(area);
             known.is_held
         });
-        match is_held {
-            true => Ok(()),
-            false => self.lay_phone_out(&agent, display, area).await,
+        if !is_held
+            && self.lay_phone_out(&agent, display, area).await?
+            && self.read(display, |known| known.at_home)
+        {
+            // It was hidden while Android took the new shape.
+            self.desktop.reveal(display);
         }
+        Ok(())
     }
 
     async fn hold_window(self: &Rc<Self>, agent: Agent, display: u32, is_held: bool) -> Result<()> {

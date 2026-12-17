@@ -586,7 +586,7 @@ impl WindowThread {
             return;
         }
         match event {
-            EVENT_OBJECT_LOCATIONCHANGE => windows.follow_home(),
+            EVENT_OBJECT_LOCATIONCHANGE => windows.follow_home(false),
             EVENT_OBJECT_DESTROY | EVENT_OBJECT_HIDE => {
                 windows.set_home(None);
                 let _ = self.events.send(Event::HomeGone);
@@ -809,12 +809,14 @@ impl Windows {
         if self.home.map(|home| home.window) != home.map(|home| home.window) {
             self.follower = home.and_then(|home| Follower::new(&home, Some(home_changed)));
         }
+        let appears = self.home.is_none();
         self.home = home;
-        self.follow_home();
+        self.follow_home(appears);
     }
 
-    /// Lays the windows over their place, or hides them while the main window has none.
-    fn follow_home(&self) {
+    /// Lays the windows over their place, or hides them while the main window has none. Those that
+    /// are hidden while Android draws them anew stay so.
+    fn follow_home(&self, appears: bool) {
         for entry in self
             .displays
             .values()
@@ -824,7 +826,8 @@ impl Windows {
                 continue;
             };
             match &self.home {
-                Some(home) => home.attach(handle, true),
+                // SAFETY: trivially safe
+                Some(home) => home.attach(handle, appears || unsafe { IsWindowVisible(handle) }.as_bool()),
                 // SAFETY: trivially safe
                 None => drop(unsafe { ShowWindow(handle, SW_HIDE) }),
             }

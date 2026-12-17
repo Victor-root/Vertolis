@@ -8,12 +8,15 @@ use serde::Deserialize;
 use serde::Serialize;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Foundation::POINT;
+use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::Graphics::Gdi::CombineRgn;
+use windows::Win32::Graphics::Gdi::CreateEllipticRgn;
 use windows::Win32::Graphics::Gdi::CreateRectRgn;
 use windows::Win32::Graphics::Gdi::CreateRoundRectRgn;
 use windows::Win32::Graphics::Gdi::DeleteObject;
 use windows::Win32::Graphics::Gdi::RGN_AND;
+use windows::Win32::Graphics::Gdi::RGN_DIFF;
 use windows::Win32::Graphics::Gdi::SetWindowRgn;
 use windows::Win32::UI::Accessibility::HWINEVENTHOOK;
 use windows::Win32::UI::Accessibility::SetWinEventHook;
@@ -39,6 +42,8 @@ pub struct Home {
     pub visible: Rectangle,
     /// Of the corners of the screen, in pixels.
     pub radius: i32,
+    /// Where the page draws the camera, through a hole in the screen, from the corner of the screen.
+    pub camera: Option<Rectangle>,
 }
 
 impl Home {
@@ -52,9 +57,11 @@ impl Home {
         unsafe { IsWindow(Some(self.host())) }.as_bool()
     }
 
-    /// Lays the window of the engine over its place. It appears only if asked.
+    /// Lays the window of the engine over its place. It appears only if asked, and it disappears when
+    /// its place takes other proportions: Android must first take them too.
     pub fn attach(&self, handle: HWND, reveal: bool) {
         let Rectangle { x, y, width, height } = self.screen;
+        let reveal = reveal && !changes_proportions(handle, width, height);
         // SAFETY: both windows exist or the calls fail without harm, and the region is given to Windows,
         // which deletes it with the window.
         unsafe {
@@ -67,11 +74,7 @@ impl Home {
             SetWindowLongPtrW(handle, GWLP_HWNDPARENT, self.window);
             let mut corner = POINT::default();
             let _ = ClientToScreen(self.host(), &mut corner);
-            let shown = if reveal {
-                SWP_SHOWWINDOW
-            } else {
-                SET_WINDOW_POS_FLAGS(0)
-            };
+            let shown = if reveal { SWP_SHOWWINDOW } else { SWP_HIDEWINDOW };
             // Right above the main window, which may have come after it. Windows only reorders them when
             // the main window comes to the front.
             let (above, order) = match GetWindow(self.host(), GW_HWNDPREV) {
@@ -99,9 +102,37 @@ impl Home {
             );
             CombineRgn(Some(region), Some(region), Some(seen), RGN_AND);
             let _ = DeleteObject(seen.into());
+            if let Some(camera) = self.camera {
+                let hole = CreateEllipticRgn(
+                    camera.x,
+                    camera.y,
+                    camera.x + camera.width,
+                    camera.y + camera.height,
+                );
+                CombineRgn(Some(region), Some(region), Some(hole), RGN_DIFF);
+                let _ = DeleteObject(hole.into());
+            }
             SetWindowRgn(handle, Some(region), true);
         }
     }
+}
+
+/// How far apart proportions may be, in parts of one.
+const SAME_PROPORTIONS: f64 = 0.02;
+
+/// Whether the window, if it shows something, would be given a new shape.
+fn changes_proportions(handle: HWND, width: i32, height: i32) -> bool {
+    let mut area = RECT::default();
+    // SAFETY: `area` outlives the call.
+    if unsafe { GetClientRect(handle, &mut area) }.is_err() || area.right == 0 || area.bottom == 0 {
+        return false;
+    }
+    !same_proportions((area.right, area.bottom), (width, height))
+}
+
+pub fn same_proportions(first: (i32, i32), second: (i32, i32)) -> bool {
+    let ratio = |(width, height): (i32, i32)| f64::from(width) / f64::from(height.max(1));
+    (ratio(first) / ratio(second) - 1.0).abs() < SAME_PROPORTIONS
 }
 
 /// Gives the window of the engine back its frame, for a window of its own.

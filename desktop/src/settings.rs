@@ -48,6 +48,10 @@ pub struct Settings {
     /// The size of the window of an app that has none of its own.
     pub window_size: WindowSize,
     pub phone_format: Format,
+    /// Draws a phone around the screen of Android in the main window.
+    pub phone_frame: bool,
+    /// Draws the camera of the phone, through a hole in the screen or in the frame.
+    pub phone_camera: bool,
     /// Shows how many images the app in front draws each second.
     pub frame_counter: bool,
     pub memory_mib: u32,
@@ -85,6 +89,8 @@ impl Default for Settings {
             open_in: Place::Phone,
             window_size: WindowSize::Last,
             phone_format: Format::CompactPhone,
+            phone_frame: true,
+            phone_camera: false,
             frame_counter: false,
             memory_mib: 2048,
             shared_network: false,
