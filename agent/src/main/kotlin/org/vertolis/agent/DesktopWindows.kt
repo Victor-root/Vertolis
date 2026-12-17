@@ -341,7 +341,6 @@ class DesktopWindows(private val context: Context) {
         val DARK_BACKGROUND = Color.rgb(0x20, 0x20, 0x20)
         const val BEHIND_EVERYTHING = -1
         const val BARE_OVERLAY = "org.vertolis.overlay.bare"
-        const val SYSTEM_PROVIDER = "org.vertolis.server"
         const val HOME_TIMEOUT_MS = 2000L
         const val HOME_POLL_MS = 30L
         const val MAX_TASKS = 100

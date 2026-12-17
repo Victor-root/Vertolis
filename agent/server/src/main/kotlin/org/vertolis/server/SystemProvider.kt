@@ -6,7 +6,9 @@ import android.database.Cursor
 import android.hardware.display.DisplayManagerInternal
 import android.net.Uri
 import android.os.Bundle
+import android.system.Os
 import com.android.server.LocalServices
+import java.io.File
 
 /** Does for the agent what Android keeps for its own process. */
 class SystemProvider : ContentProvider() {
@@ -22,6 +24,7 @@ class SystemProvider : ContentProvider() {
                 extras.getInt("x"),
                 extras.getInt("y"),
             )
+            "allow_adb_key" -> allowAdbKey(requireNotNull(extras.getString("key")))
             else -> throw IllegalArgumentException("unknown method $method")
         }
         return Bundle.EMPTY
@@ -34,6 +37,13 @@ class SystemProvider : ContentProvider() {
         displays.setDisplayOffsets(display, x, y)
     }
 
+    /** Replaces the keys that adb accepts. It then asks for a signature, and not only for the public key. */
+    private fun allowAdbKey(key: String) {
+        require('\n' !in key) { "there can be only one key" }
+        ADB_KEYS.writeText(key + "\n")
+        Os.chmod(ADB_KEYS.path, ADB_KEYS_MODE)
+    }
+
     override fun query(uri: Uri, columns: Array<String>?, where: String?, values: Array<String>?, order: String?): Cursor? =
         null
 
@@ -44,4 +54,11 @@ class SystemProvider : ContentProvider() {
     override fun delete(uri: Uri, where: String?, values: Array<String>?) = 0
 
     override fun update(uri: Uri, values: ContentValues?, where: String?, arguments: Array<String>?) = 0
+
+    private companion object {
+        val ADB_KEYS = File("/data/misc/adb/adb_keys")
+
+        /** Read by adb through the group of the folder. */
+        const val ADB_KEYS_MODE = 416 // 0640
+    }
 }

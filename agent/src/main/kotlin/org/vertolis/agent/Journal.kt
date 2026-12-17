@@ -5,7 +5,7 @@ import org.json.JSONObject
 /** What the agent says in the journal of the desktop, under the [Tag] that it belongs to. */
 object Journal {
 
-    enum class Tag { FRAMES, INSTALL, KEYBOARD, LATENCY, PERFORMANCE, WINDOW }
+    enum class Tag { ADB, FRAMES, INSTALL, KEYBOARD, LATENCY, PERFORMANCE, WINDOW }
 
     /** Details cost time, the user asks for them. */
     @Volatile

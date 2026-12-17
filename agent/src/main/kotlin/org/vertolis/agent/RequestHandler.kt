@@ -13,11 +13,13 @@ class RequestHandler(
     private val windows: DesktopWindows,
     private val store: AppStore,
     private val counter: FrameCounter,
+    private val sharing: NetworkSharing,
 ) {
 
     private val pointer = Pointer(context)
     private val preferences = Preferences(context)
     private val manager = AppManager(context)
+    private val adb = Adb(context)
 
     fun takesTime(request: JSONObject) = request.getString("type") in SLOW_REQUESTS
 
@@ -56,7 +58,11 @@ class RequestHandler(
                 pointer.rightClickGoesBack = request.getBoolean("right_click_goes_back")
                 pointer.dragScrolls = request.getBoolean("drag_scrolls")
                 counter.show(request.getBoolean("frame_counter"))
+                adb.enable(request.getBoolean("adb"))
+                sharing.enable(request.getBoolean("shared_network"))
             }
+            "allow_adb" -> done { adb.allow(request.getString("key")) }
+            "relay" -> done { Relay.start(request.getInt("port"), request.getInt("target")) }
             "details" -> manager.describe(request.getString("package"))
             "allow" -> done {
                 manager.allow(request.getString("package"), request.getString("permission"), request.getBoolean("granted"))

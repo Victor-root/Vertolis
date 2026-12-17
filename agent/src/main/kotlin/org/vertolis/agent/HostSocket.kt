@@ -24,6 +24,9 @@ class HostSocket(port: Int) : Closeable {
         }
     }
 
+    /** Nothing more comes from Android, and the desktop stops waiting. */
+    fun end() = Os.shutdown(descriptor, OsConstants.SHUT_RDWR)
+
     override fun close() = Os.close(descriptor)
 
     /** `android.system.VmSocketAddress` is not in the public SDK. */

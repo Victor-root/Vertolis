@@ -17,7 +17,8 @@ class AgentApplication : Application() {
             val users = getSystemService(UserManager::class.java)
             while (!users.isUserUnlocked) Thread.sleep(UNLOCK_POLL_MS)
             val store = AppStore(this)
-            HostConnection(RequestHandler(this, windows, store, counter), windows, store).run()
+            val sharing = NetworkSharing()
+            HostConnection(RequestHandler(this, windows, store, counter, sharing), windows, store, sharing).run()
         }
     }
 

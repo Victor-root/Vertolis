@@ -21,6 +21,7 @@ class HostConnection(
     private val handler: RequestHandler,
     private val windows: DesktopWindows,
     private val store: AppStore,
+    private val sharing: NetworkSharing,
 ) {
 
     /** Runs what takes time, so that the mouse and the keyboard never wait. */
@@ -42,6 +43,7 @@ class HostConnection(
         val output = socket.output
         send(output, JSONObject().put("type", "hello").put("protocol", PROTOCOL))
         Journal.listen { line -> sendEvent(output, line) }
+        sharing.listen { event -> sendEvent(output, event) }
         LinkActivity.listener = { link -> sendEvent(output, JSONObject().put("type", "link").put("link", link)) }
         windows.listen { event -> sendEvent(output, event) }
         sendApps(output)
