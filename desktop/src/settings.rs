@@ -14,6 +14,23 @@ use serde_json::Value;
 use crate::format::Format;
 use crate::format::WindowSize;
 
+/// Values that the battery of Android shows instead of its own.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+pub struct SimulatedBattery {
+    /// In percent.
+    #[serde(deserialize_with = "percent")]
+    pub level: u8,
+    pub plugged: bool,
+}
+
+fn percent<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u8, D::Error> {
+    let level = u8::deserialize(deserializer)?;
+    if level > 100 {
+        return Err(serde::de::Error::custom("a level is at most 100"));
+    }
+    Ok(level)
+}
+
 /// Where the main window opens an app.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -42,6 +59,8 @@ pub struct Settings {
     pub arm_apps: bool,
     /// Opens Android to the tools of developers.
     pub adb: bool,
+    /// For developers, or none to show the real battery.
+    pub simulated_battery: Option<SimulatedBattery>,
     /// Keeps Android on without any open app, to receive notifications.
     pub keep_running: bool,
     /// Shows the notifications of the apps in Windows.
@@ -72,6 +91,7 @@ impl Default for Settings {
             root: false,
             arm_apps: false,
             adb: false,
+            simulated_battery: None,
             keep_running: false,
             notifications: true,
             shared_clipboard: true,
@@ -134,6 +154,8 @@ mod tests {
         assert!(!change("drag_scrolls", false.into()).unwrap().drag_scrolls);
         assert!(change("drag_scrolls", "no".into()).is_err());
         assert!(change("unknown", true.into()).is_err());
+        let battery = serde_json::json!({"level": 101, "plugged": true});
+        assert!(change("simulated_battery", battery).is_err());
     }
 
     #[test]

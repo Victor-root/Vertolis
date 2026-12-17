@@ -477,4 +477,19 @@
   <data name="Problem_old_processor" xml:space="preserve">
     <value>Elle est prévue uniquement pour des processeurs plus anciens, qu'Android ne prend plus en charge ici.</value>
   </data>
+  <data name="SimulatedBattery" xml:space="preserve">
+    <value>Batterie simulée</value>
+  </data>
+  <data name="SimulatedBatteryHint" xml:space="preserve">
+    <value>Android affiche le niveau et la charge choisis ci-dessous au lieu des siens, pour vérifier la réaction d'une application. S'applique tout de suite.</value>
+  </data>
+  <data name="BatteryLevel" xml:space="preserve">
+    <value>Niveau de la batterie</value>
+  </data>
+  <data name="BatteryPlugged" xml:space="preserve">
+    <value>Branchée sur secteur</value>
+  </data>
+  <data name="Percent" xml:space="preserve">
+    <value>{0} %</value>
+  </data>
 </root>

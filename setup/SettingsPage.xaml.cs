@@ -65,6 +65,12 @@ internal sealed partial class SettingsPage : Page
 
         AddSection("SettingsDevelopers");
         AddSwitch("\uE943", "Adb", "adb");
+        var battery = new BatterySetting(Saver("simulated_battery"));
+        updates.Add(settings => battery.Show(settings["simulated_battery"]));
+        foreach (var row in battery.Rows)
+        {
+            group.Add(row);
+        }
     }
 
     public async void Read()

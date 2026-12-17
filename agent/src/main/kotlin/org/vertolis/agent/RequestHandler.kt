@@ -21,6 +21,7 @@ class RequestHandler(
     private val preferences = Preferences(context)
     private val manager = AppManager(context)
     private val adb = Adb(context)
+    private val battery = Battery(context)
     val clipboard = Clipboard(context)
 
     init {
@@ -68,6 +69,7 @@ class RequestHandler(
                 sharing.enable(request.getBoolean("shared_network"))
                 clipboard.isEnabled = request.getBoolean("shared_clipboard")
                 NotificationRelay.enable(context, request.getBoolean("notifications"))
+                battery.simulate(request.optJSONObject("simulated_battery"))
             }
             "clipboard" -> done { clipboard.receive(request.getString("text"), request.getBoolean("secret")) }
             "open_notification" -> done { NotificationRelay.open(request.getString("key")) }

@@ -6,13 +6,20 @@ import android.content.IntentSender
 import android.database.Cursor
 import android.hardware.display.DisplayManagerInternal
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Binder
+import android.os.IBinder
+import android.os.ParcelFileDescriptor
+import android.os.ResultReceiver
+import android.os.ServiceManager
 import android.os.Bundle
 import android.os.SystemClock
 import android.system.Os
 import com.android.internal.os.ProcessCpuTracker
 import com.android.server.LocalServices
 import java.io.File
+import java.io.FileDescriptor
+import java.lang.reflect.Method
 
 /** Does for the agent what Android keeps for its own process. */
 class SystemProvider : ContentProvider() {
@@ -37,6 +44,7 @@ class SystemProvider : ContentProvider() {
                 requireNotNull(extras.getParcelable("result", IntentSender::class.java)),
             )
             "allow_adb_key" -> allowAdbKey(requireNotNull(extras.getString("key")))
+            "battery" -> simulateBattery(extras.getInt("level", REAL_BATTERY), extras.getBoolean("plugged"))
             else -> throw IllegalArgumentException("unknown method $method")
         }
         return Bundle.EMPTY
@@ -66,6 +74,41 @@ class SystemProvider : ContentProvider() {
         Os.chmod(ADB_KEYS.path, ADB_KEYS_MODE)
     }
 
+    /** Replaces what the battery says, for developers who check how their app reacts. */
+    private fun simulateBattery(level: Int, plugged: Boolean) {
+        val commands = if (level == REAL_BATTERY) {
+            listOf(listOf("reset"))
+        } else {
+            val status = when {
+                !plugged -> BatteryManager.BATTERY_STATUS_DISCHARGING
+                level == FULL -> BatteryManager.BATTERY_STATUS_FULL
+                else -> BatteryManager.BATTERY_STATUS_CHARGING
+            }
+            listOf(
+                listOf("set", "present", "1"),
+                listOf("set", "ac", if (plugged) "1" else "0"),
+                listOf("set", "usb", "0"),
+                listOf("set", "wireless", "0"),
+                listOf("set", "status", status.toString()),
+                listOf("set", "level", level.toString()),
+            )
+        }
+        val battery = requireNotNull(ServiceManager.getService("battery"))
+        val caller = Binder.clearCallingIdentity()
+        try {
+            ParcelFileDescriptor.open(NOWHERE, ParcelFileDescriptor.MODE_READ_WRITE).use { nowhere ->
+                val descriptor = nowhere.fileDescriptor
+                for (command in commands) {
+                    SHELL_COMMAND.invoke(
+                        battery, descriptor, descriptor, descriptor, command.toTypedArray(), null, ResultReceiver(null),
+                    )
+                }
+            }
+        } finally {
+            Binder.restoreCallingIdentity(caller)
+        }
+    }
+
     @Synchronized
     private fun describeProcessor(): Bundle {
         processor.update()
@@ -88,5 +131,21 @@ class SystemProvider : ContentProvider() {
 
         /** Read by adb through the group of the folder. */
         const val ADB_KEYS_MODE = 416 // 0640
+
+        /** What the agent sends to give the battery back its own values. */
+        const val REAL_BATTERY = -1
+        const val FULL = 100
+        val NOWHERE = File("/dev/null")
+
+        /** Not in the public SDK. */
+        val SHELL_COMMAND: Method = IBinder::class.java.getMethod(
+            "shellCommand",
+            FileDescriptor::class.java,
+            FileDescriptor::class.java,
+            FileDescriptor::class.java,
+            Array<String>::class.java,
+            Class.forName("android.os.ShellCallback"),
+            ResultReceiver::class.java,
+        )
     }
 }

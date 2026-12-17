@@ -252,6 +252,7 @@ impl Agent {
             "shared_network": settings.shared_network,
             "shared_clipboard": settings.shared_clipboard,
             "notifications": settings.notifications,
+            "simulated_battery": settings.simulated_battery,
         }))
         .await
     }
