@@ -1,0 +1,5 @@
+# Before Android applies its access rules, which forbid such changes to the system afterwards.
+/dev/block/vdc /vendor/arm erofs ro first_stage_mount
+overlay /system/bin overlay ro,lowerdir=/vendor/arm/bin:/system/bin first_stage_mount
+overlay /system/etc overlay ro,lowerdir=/vendor/arm/etc:/system/etc first_stage_mount
+overlay /system/lib64 overlay ro,lowerdir=/vendor/arm/lib64:/system/lib64 first_stage_mount

@@ -1,0 +1,5 @@
+# Properties that Android only accepts from its own system partition.
+on early-init
+    setprop ro.enable.native.bridge.exec 1
+    setprop ro.berberis.version 16.0.0
+    setprop ro.berberis.flags accurate-sigsegv

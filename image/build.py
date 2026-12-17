@@ -127,6 +127,12 @@ AGENT_POLICY = (
     "(allow platform_app proc_net_tcp_udp (file (getattr open read)))\n"
 )
 
+# The desktop program names the table of disks to use. The second one adds the ARM translator, see arm.py.
+DISKS = "fstab.cf.f2fs.hctr2"
+ARM_DISKS = "fstab.vertolis_arm"
+ARM_PROPERTIES = "import /odm/etc/build_${ro.boot.fstab_suffix}.prop\n"
+ARM_MOUNT_POINT = "arm"
+
 # Android looks for a layout named after the keyboard of the engine before the generic one.
 GENERIC_KEYS = "system/usr/keylayout/Generic.kl"
 ENGINE_KEYS = "usr/keylayout/Crosvm_Virtio_Keyboard_0.kl"
@@ -148,7 +154,6 @@ BOOT_CONFIG = {
     "vbmeta.hash_alg": "sha256",
     "setupwizard_mode": "DISABLED",
     "enable_confirmationui": "0",
-    "fstab_suffix": "cf.f2fs.hctr2",
     "wifi_impl": "virt_wifi",
     "wifi_mac_prefix": "5554",
     "cuttlefish_service_bluetooth_checker": "false",
@@ -228,16 +233,17 @@ class SuperImage:
         raw = self.directory / "super.raw"
         run(self.tools / "simg2img", sparse_image, raw)
         with open(raw, "rb") as image:
-            self._read(image)
+            self.read(image)
         raw.unlink()
 
-    def _read(self, image):
-        image.seek(self.METADATA_OFFSET)
+    def read(self, image, start=0):
+        """Copies out the partitions of a raw image that starts at this byte."""
+        image.seek(start + self.METADATA_OFFSET)
         header = image.read(128)
         magic, _, header_size = struct.unpack_from("<III", header)
         if magic != self.METADATA_MAGIC:
             sys.exit("super.img has no logical partition metadata")
-        image.seek(self.METADATA_OFFSET + header_size)
+        image.seek(start + self.METADATA_OFFSET + header_size)
         tables = image.read(struct.unpack_from("<I", header, 44)[0])
 
         def entries(table):
@@ -254,8 +260,8 @@ class SuperImage:
             self.partitions.append((name(entry), self.groups[group][0]))
             if count:
                 with open(self.path(name(entry)), "wb") as target:
-                    for sectors, _, start, _ in extents[first : first + count]:
-                        image.seek(start * SECTOR)
+                    for sectors, _, first_sector, _ in extents[first : first + count]:
+                        image.seek(start + first_sector * SECTOR)
                         target.write(image.read(sectors * SECTOR))
 
     def path(self, partition):
@@ -350,6 +356,12 @@ def write_keys(generic, target):
     return target
 
 
+def write_arm_disks(table, work):
+    target = work / ARM_DISKS
+    target.write_text(table.read_text() + (HERE / "arm.fstab").read_text())
+    return target
+
+
 def unpack(partitions, name, work):
     tree = work / name
     run("fsck.erofs", f"--extract={tree}", "--preserve", partitions.path(f"{name}_a"))
@@ -409,6 +421,7 @@ def customize(partitions, gpu_driver, build_tools, debug, work):
     added_to_odm = {
         "overlay/config/config.xml": overlay_settings,
         f"overlay/Vertolis-{SWITCHED_OVERLAY}.apk": build_overlay(build_tools, framework, SWITCHED_OVERLAY, work),
+        "etc/build_vertolis_arm.prop": HERE / "arm.prop",
     }
     added = {
         **gpu_driver,
@@ -418,6 +431,7 @@ def customize(partitions, gpu_driver, build_tools, debug, work):
         },
         "app/VertolisAgent/VertolisAgent.apk": sign(build_tools, AGENT_APK, work / "VertolisAgent.apk"),
         "app/VertolisServer/VertolisServer.apk": sign(build_tools, SERVER_APK, work / "VertolisServer.apk"),
+        f"etc/{ARM_DISKS}": write_arm_disks(vendor / "etc" / DISKS, work),
         ENGINE_KEYS: write_keys(system / GENERIC_KEYS, work / "keyboard.kl"),
     }
     add_files(vendor, added)
@@ -435,6 +449,9 @@ def customize(partitions, gpu_driver, build_tools, debug, work):
         forbid(partitions.path("system_a"), SUPERUSER, SUPERUSER_MODE)
     (product / "etc/build.prop").write_text(properties)
     refuse_arm_apps(vendor / "build.prop", odm / "etc/build.prop")
+    (vendor / ARM_MOUNT_POINT).mkdir(mode=0o755)
+    with open(odm / "etc/build.prop", "a") as properties:
+        properties.write(ARM_PROPERTIES)
     mark_as_new_build(vendor / "build.prop", added | added_to_odm)
     with open(vendor / "build.prop", "a") as properties:
         # Keeps the network card under the name that Android's Ethernet service looks for.
@@ -548,10 +565,28 @@ def write_boot_files(images, tools, kernelsu, boot_config, work, output):
     write_ramdisk(work, "init_boot", boot_config, output / "initrd.img")
     write_ramdisk(work, "init_boot_root", boot_config, output / "initrd-root.img")
     shutil.copyfile(kernelsu[KERNELSU_APP], output / "kernelsu.apk")
+    shutil.copyfile(HERE / "arm.recipe", output / "arm.recipe")
+
+
+def pack_arm_disks(work):
+    """Returns a small ramdisk with the other table of disks, which Android reads before its partitions."""
+    tree = work / "arm-ramdisk"
+    directory = tree / "first_stage_ramdisk/system/etc"
+    directory.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(work / ARM_DISKS, directory / ARM_DISKS)
+    names = "\n".join(str(path.relative_to(tree)) for path in sorted(tree.rglob("*")))
+    packed = subprocess.run(["cpio", "-o", "-H", "newc", "--owner=0:0", "--quiet"],
+                            cwd=tree, input=names.encode(), capture_output=True, check=True)
+    return packed.stdout
 
 
 def write_ramdisk(work, init_boot, boot_config, target):
-    ramdisk = (work / "vendor_boot/vendor_ramdisk00").read_bytes() + (work / init_boot / "ramdisk").read_bytes()
+    # Only the first of several ramdisks may be uncompressed.
+    ramdisk = (
+        pack_arm_disks(work)
+        + (work / "vendor_boot/vendor_ramdisk00").read_bytes()
+        + (work / init_boot / "ramdisk").read_bytes()
+    )
     lines = [(work / "vendor_boot/bootconfig").read_text().strip()]
     for key, value in boot_config.items():
         values = value if isinstance(value, (list, tuple)) else [value]
