@@ -25,7 +25,8 @@ internal sealed unsafe partial class OwnedWindows
     /// <summary>SWP_NOSIZE, SWP_NOZORDER and SWP_NOACTIVATE.</summary>
     private const uint MoveOnly = 0x0001 | 0x0004 | 0x0010;
     private const nuint SubclassId = 1;
-    private const uint GetClientAreaAnimation = 0x1042;
+    /// <summary>SPI_GETANIMATION, whether Windows animates the windows as they maximize, restore or minimize.</summary>
+    private const uint GetAnimation = 0x0048;
     /// <summary>Far from every screen, where Windows still draws it.</summary>
     private const int Away = -32000;
     /// <summary>Longer than the animations of Windows, counted from the last move of the main window.</summary>
@@ -148,8 +149,8 @@ internal sealed unsafe partial class OwnedWindows
     /// </summary>
     private void Lend()
     {
-        var isAnimated = 0;
-        if (!SystemParametersInfo(GetClientAreaAnimation, 0, ref isAnimated, 0) || isAnimated == 0 || place() is null)
+        var animation = new Animation { Size = (uint)sizeof(Animation) };
+        if (!SystemParametersInfo(GetAnimation, animation.Size, ref animation, 0) || animation.IsOn == 0 || place() is null)
         {
             return;
         }
@@ -253,6 +254,13 @@ internal sealed unsafe partial class OwnedWindows
     }
 
     [StructLayout(LayoutKind.Sequential)]
+    private struct Animation
+    {
+        public uint Size;
+        public int IsOn;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     private struct ThumbnailProperties
     {
         public uint Flags;
@@ -298,7 +306,7 @@ internal sealed unsafe partial class OwnedWindows
 
     [LibraryImport("user32.dll", EntryPoint = "SystemParametersInfoW")]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool SystemParametersInfo(uint action, uint parameter, ref int value, uint change);
+    private static partial bool SystemParametersInfo(uint action, uint parameter, ref Animation value, uint change);
 
     [LibraryImport("user32.dll", EntryPoint = "SetPropW", StringMarshalling = StringMarshalling.Utf16)]
     [return: MarshalAs(UnmanagedType.Bool)]
