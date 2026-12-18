@@ -98,11 +98,6 @@ impl Home {
     pub fn attach(&self, handle: HWND, reveal: bool, is_veiled: bool) {
         let Rectangle { x, y, width, height } = self.screen;
         let reveal = reveal && (is_veiled || !changes_proportions(handle, width, height));
-        log::info!(
-            "LAB attach {x},{y} {width}x{height} corner {:?} reveal {reveal} iconic {}",
-            self.corner(),
-            self.is_minimized()
-        );
         // SAFETY: both windows exist or the calls fail without harm, and the region is given to Windows,
         // which deletes it with the window.
         unsafe {
