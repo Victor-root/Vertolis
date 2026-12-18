@@ -251,7 +251,7 @@ impl Session {
             if self.read(display, |known| known.phone.is_some()) {
                 self.lay_phone_out(&agent, display, area).await?;
             } else {
-                self.resize(&agent, display, area).await?;
+                self.resize(&agent, display, area, false).await?;
             }
         }
         let session = self.clone();
@@ -618,6 +618,7 @@ impl Session {
         let part = Part {
             width: area.width as u16,
             height: area.height as u16,
+            keeps_proportions: true,
         };
         self.desktop.show_part(display, Some(part));
         Ok(true)
@@ -657,7 +658,7 @@ impl Session {
         let area = self.present(MAIN_DISPLAY, app).await;
         let opened = async {
             if let Some(area) = area {
-                self.resize(&agent, MAIN_DISPLAY, area).await?;
+                self.resize(&agent, MAIN_DISPLAY, area, false).await?;
             }
             agent.launch(package, MAIN_DISPLAY).await?;
             let mut changes = self.changed.subscribe();
@@ -715,15 +716,18 @@ impl Session {
     }
 
     /// Gives Android the size that its window wants, one step after the other: the next one starts once
-    /// the app has drawn itself, with the size that the window has by then.
-    async fn resize(&self, agent: &Agent, display: u32, area: Area) -> Result<()> {
-        let is_followed = self.change(display, |known| {
+    /// the app has drawn itself, with the size that the window has by then. In sight, the picture fades
+    /// out meanwhile, and back in at its new size.
+    async fn resize(&self, agent: &Agent, display: u32, area: Area, in_sight: bool) -> Result<()> {
+        let (is_followed, changes) = self.change(display, |known| {
             known.wanted = Some(area);
-            std::mem::replace(&mut known.is_following, true)
+            let changes = known.area != Some(area);
+            (std::mem::replace(&mut known.is_following, true), changes)
         });
         if is_followed {
             return Ok(());
         }
+        let is_veiled = in_sight && changes && self.veil(agent, display, true).await;
         let resized = async {
             while let Some(area) = self.read(display, |known| {
                 known.wanted.filter(|_| known.wanted != known.area)
@@ -740,7 +744,25 @@ impl Session {
         .await;
         self.change(display, |known| known.is_following = false);
         self.describe_steps(display);
+        if in_sight {
+            // The picture took any shape while the user held the window.
+            self.desktop.show_part(display, None);
+        }
+        if is_veiled {
+            self.veil(agent, display, false).await;
+        }
         resized
+    }
+
+    /// Returns whether Android veils the display.
+    async fn veil(&self, agent: &Agent, display: u32, on: bool) -> bool {
+        match agent.veil(display, on).await {
+            Ok(()) => on,
+            Err(e) => {
+                log::warn!("display {display} is not veiled: {e:#}");
+                false
+            }
+        }
     }
 
     fn describe_steps(&self, display: u32) {
@@ -760,23 +782,25 @@ impl Session {
         }
     }
 
-    /// The window changed its size. While the user holds it, the engine stretches the picture of the
-    /// phone, which takes its final size at the end.
+    /// The window changed its size. While the user holds it, the engine stretches the picture, which
+    /// takes its final size at the end.
     async fn follow_window(self: &Rc<Self>, agent: Agent, display: u32, area: Area) -> Result<()> {
-        if !self.read(display, |known| known.phone.is_some()) {
-            // On its own, the mouse and the keyboard must not wait for the app.
-            let session = self.clone();
-            spawn_local(async move {
-                if let Err(e) = session.resize(&agent, display, area).await {
-                    log::warn!("not resized: {e:#}");
-                }
-            });
-            return Ok(());
-        }
         let is_held = self.change(display, |known| {
             known.wanted = Some(area);
             known.is_held
         });
+        if !self.read(display, |known| known.phone.is_some()) {
+            if !is_held {
+                // On its own, the mouse and the keyboard must not wait for the app.
+                let session = self.clone();
+                spawn_local(async move {
+                    if let Err(e) = session.resize(&agent, display, area, true).await {
+                        log::warn!("not resized: {e:#}");
+                    }
+                });
+            }
+            return Ok(());
+        }
         // In a window of its own, the picture stretched while the user held it, and it fades into the new
         // layout.
         if is_held {
@@ -798,10 +822,20 @@ impl Session {
     }
 
     async fn hold_window(self: &Rc<Self>, agent: Agent, display: u32, is_held: bool) -> Result<()> {
-        let wanted = self.change(display, |known| {
+        let (wanted, app_area) = self.change(display, |known| {
             known.is_held = is_held;
-            known.wanted
+            (known.wanted, known.area.filter(|_| known.phone.is_none()))
         });
+        // The picture of an app takes any shape until the user lets the window go, as Android would
+        // otherwise lay the app out again at each step.
+        if let Some(area) = app_area.filter(|_| is_held) {
+            let part = Part {
+                width: area.width as u16,
+                height: area.height as u16,
+                keeps_proportions: false,
+            };
+            self.desktop.show_part(display, Some(part));
+        }
         self.describe_steps(display);
         match wanted {
             Some(area) if !is_held => self.follow_window(agent, display, area).await,

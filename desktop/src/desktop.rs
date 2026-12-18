@@ -91,6 +91,8 @@ const WM_RESIZING: u32 = WM_APP + 7;
 const FILES_DROPPED: usize = 1;
 // Sent to the engine.
 const WM_SHOW_PART: u32 = WM_APP + 32;
+/// With `WM_SHOW_PART`, the user may only resize the window to the proportions of the part.
+const KEEP_PROPORTIONS: usize = 1;
 // Sent by this program to its own window.
 const WM_COMMANDS: u32 = WM_APP + 16;
 const WM_PREFERENCES_CHANGED: u32 = WM_APP + 17;
@@ -146,6 +148,8 @@ impl Area {
 pub struct Part {
     pub width: u16,
     pub height: u16,
+    /// Whether the window keeps its proportions, or only shows them within any shape.
+    pub keeps_proportions: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -325,8 +329,8 @@ impl Desktop {
         self.send(Command::Reveal(display));
     }
 
-    /// Makes the window show exactly a part of the display and keep its proportions, or show the display
-    /// from its top left corner without ever enlarging it.
+    /// Makes the window show exactly a part of the display, as large as it fits, or show the display from
+    /// its top left corner without ever enlarging it.
     pub fn show_part(&self, display: u32, part: Option<Part>) {
         self.send(Command::ShowPart(display, part));
     }
@@ -796,10 +800,16 @@ impl Windows {
                 let packed = part.map_or(0, |part| {
                     u64::from(part.height) << 48 | u64::from(part.width) << 32
                 });
+                let keeps_proportions = part.is_some_and(|part| part.keeps_proportions);
                 if let Some(handle) = self.handle(display) {
                     // SAFETY: no pointer is passed. An engine that is gone shows nothing any more.
                     let _ = unsafe {
-                        PostMessageW(Some(handle), WM_SHOW_PART, WPARAM(0), LPARAM(packed as isize))
+                        PostMessageW(
+                            Some(handle),
+                            WM_SHOW_PART,
+                            WPARAM(if keeps_proportions { KEEP_PROPORTIONS } else { 0 }),
+                            LPARAM(packed as isize),
+                        )
                     };
                 }
             }
