@@ -97,6 +97,11 @@ pub enum Request {
     StopRecording,
     /// Turns the phone sideways, or back. Answered by whether it is sideways.
     TurnPhone,
+    /// Fades the phone out before the main window gives it another shape, which it takes behind the veil.
+    /// Without a change, it fades back in.
+    VeilPhone {
+        on: bool,
+    },
 }
 
 /// The buttons of a phone, which the main window draws under it instead of Android.

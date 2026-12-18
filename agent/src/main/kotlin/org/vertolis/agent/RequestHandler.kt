@@ -62,6 +62,7 @@ class RequestHandler(
                     request.getBoolean("buttons"),
                 )
             }
+            "veil" -> done { cover.veil(request.getInt("display"), request.getBoolean("on")) }
             "press" -> done { Input.press(request.getInt("display"), request.getString("button")) }
             "screenshot" -> done { capture.screenshot(request.getInt("port")) }
             "start_recording" -> done { capture.startRecording() }
@@ -183,7 +184,7 @@ class RequestHandler(
     private companion object {
         val SLOW_REQUESTS = setOf(
             "receive", "install", "discard", "uninstall", "resize", "details", "allow", "clear_cache", "clear_data",
-            "hide_phone", "save_file", "screenshot", "stop_recording",
+            "hide_phone", "save_file", "screenshot", "stop_recording", "veil",
         )
     }
 }

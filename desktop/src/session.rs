@@ -103,6 +103,8 @@ pub struct Session {
     recording: Cell<Option<Instant>>,
     /// What the main window wants Android to draw over the phone.
     home_cover: RefCell<Option<Cover>>,
+    /// Whether Android veils the phone while it changes.
+    phone_veiled: Cell<bool>,
 }
 
 #[derive(Default)]
@@ -165,6 +167,7 @@ impl Session {
             ports: Mutex::default(),
             recording: Cell::default(),
             home_cover: RefCell::default(),
+            phone_veiled: Cell::default(),
         }
     }
 
@@ -339,9 +342,14 @@ impl Session {
     /// The phone turns in the main window only: a window of its own takes any shape, and Android would
     /// not place its navigation buttons in a phone that is wider than tall.
     fn phone_shape(&self) -> Shape {
+        self.phone_shape_at(self.read(MAIN_DISPLAY, |known| known.at_home))
+    }
+
+    /// It turns only in the main window, which has its buttons.
+    fn phone_shape_at(&self, at_home: bool) -> Shape {
         Shape {
             format: self.phone_format.get(),
-            turned: self.is_phone_turned() && self.read(MAIN_DISPLAY, |known| known.at_home),
+            turned: self.is_phone_turned() && at_home,
         }
     }
 
@@ -440,6 +448,48 @@ impl Session {
     pub async fn open_phone(&self, at_home: bool) -> Result<()> {
         let _change = self.phone_changes.lock().await;
         let at_home = at_home && self.has_home.get();
+        let shape = self.phone_shape_at(at_home);
+        // The phone fades out where it is, changes behind a veil, and fades back in once it has drawn
+        // itself anew, instead of showing each step. The main window may have veiled it already.
+        let changes = self.has_phone()
+            && self.read(MAIN_DISPLAY, |known| {
+                known.at_home != at_home || known.phone != Some(shape)
+            });
+        if changes {
+            self.veil_phone(true).await;
+        }
+        let opened = self.change_phone(at_home).await;
+        if opened.is_err() {
+            self.veil_phone(false).await;
+        }
+        opened
+    }
+
+    /// Returns whether Android veils the phone.
+    pub async fn veil_phone(&self, on: bool) -> bool {
+        if self.phone_veiled.get() == on {
+            return on;
+        }
+        let veiled = match self.agent() {
+            Ok(agent) => agent.veil(MAIN_DISPLAY, on).await,
+            Err(e) => Err(e),
+        };
+        if let Err(e) = &veiled {
+            log::warn!("the phone is not veiled: {e:#}");
+        }
+        let is_veiled = on && veiled.is_ok();
+        self.phone_veiled.set(is_veiled);
+        self.desktop.veil(MAIN_DISPLAY, is_veiled);
+        is_veiled
+    }
+
+    /// Shows the phone that Android has laid out, and lifts the veil.
+    async fn reveal_phone(&self) {
+        self.desktop.reveal(MAIN_DISPLAY);
+        self.veil_phone(false).await;
+    }
+
+    async fn change_phone(&self, at_home: bool) -> Result<()> {
         self.desktop.embed(MAIN_DISPLAY, at_home);
         self.change(MAIN_DISPLAY, |known| known.at_home = at_home);
         let shape = self.phone_shape();
@@ -460,11 +510,12 @@ impl Session {
             known.wanted = None;
         });
         let opened = async {
-            let window = self
-                .desktop
-                .prepare(MAIN_DISPLAY, self.phone())
-                .await
-                .context("the engine has no window yet")?;
+            // Behind a veil, the window keeps showing it.
+            let window = match self.phone_veiled.get() {
+                true => self.desktop.show(MAIN_DISPLAY, self.phone()).await,
+                false => self.desktop.prepare(MAIN_DISPLAY, self.phone()).await,
+            }
+            .context("the engine has no window yet")?;
             if !was_open {
                 agent.go_home().await?;
             }
@@ -481,7 +532,7 @@ impl Session {
             Ok(is_ready) => {
                 // Otherwise its place in the main window is about to take the shape of the format.
                 if *is_ready {
-                    self.desktop.reveal(MAIN_DISPLAY);
+                    self.reveal_phone().await;
                 }
                 log::info!("the phone opened in {} ms", started.elapsed().as_millis());
             }
@@ -510,6 +561,7 @@ impl Session {
         }
         // The window goes at once, Android catches up.
         self.desktop.hide(MAIN_DISPLAY);
+        self.veil_phone(false).await;
         let hidden = match self.agent() {
             Ok(agent) => agent.hide_phone().await,
             Err(_) => Ok(()),
@@ -725,14 +777,24 @@ impl Session {
             known.wanted = Some(area);
             known.is_held
         });
-        if !is_held
-            && self.lay_phone_out(&agent, display, area).await?
-            && self.read(display, |known| known.at_home)
-        {
-            // It was hidden while Android took the new shape.
+        // In a window of its own, the picture stretched while the user held it, and it fades into the new
+        // layout.
+        if is_held {
+            return Ok(());
+        }
+        if self.read(display, |known| !known.at_home && known.window != Some(area)) {
+            self.veil_phone(true).await;
+        }
+        let laid_out = self.lay_phone_out(&agent, display, area).await;
+        // In the main window, it was hidden while Android took the new shape, which its place has not
+        // taken yet if it is not ready.
+        if matches!(laid_out, Ok(true)) && self.read(display, |known| known.at_home) {
             self.desktop.reveal(display);
         }
-        Ok(())
+        if !matches!(laid_out, Ok(false)) {
+            self.veil_phone(false).await;
+        }
+        laid_out.map(drop)
     }
 
     async fn hold_window(self: &Rc<Self>, agent: Agent, display: u32, is_held: bool) -> Result<()> {

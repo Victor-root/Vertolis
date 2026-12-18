@@ -94,10 +94,10 @@ impl Home {
     }
 
     /// Lays the window of the engine over its place. It appears only if asked, and it disappears when
-    /// its place takes other proportions: Android must first take them too.
-    pub fn attach(&self, handle: HWND, reveal: bool) {
+    /// its place takes other proportions, unless Android veils it: Android must first take them too.
+    pub fn attach(&self, handle: HWND, reveal: bool, is_veiled: bool) {
         let Rectangle { x, y, width, height } = self.screen;
-        let reveal = reveal && !changes_proportions(handle, width, height);
+        let reveal = reveal && (is_veiled || !changes_proportions(handle, width, height));
         // SAFETY: both windows exist or the calls fail without harm, and the region is given to Windows,
         // which deletes it with the window.
         unsafe {

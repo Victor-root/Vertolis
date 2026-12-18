@@ -39,12 +39,12 @@ use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_RelaunchCommand;
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_RelaunchDisplayNameResource;
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_RelaunchIconResource;
 use windows::Win32::System::DataExchange::AddClipboardFormatListener;
-use windows::Win32::System::Power::RegisterPowerSettingNotification;
-use windows::Win32::System::SystemServices::GUID_BATTERY_PERCENTAGE_REMAINING;
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Power::RegisterPowerSettingNotification;
 use windows::Win32::System::Shutdown::ShutdownBlockReasonCreate;
 use windows::Win32::System::Shutdown::ShutdownBlockReasonDestroy;
+use windows::Win32::System::SystemServices::GUID_BATTERY_PERCENTAGE_REMAINING;
 use windows::Win32::System::Threading::SetProcessShutdownParameters;
 use windows::Win32::UI::Accessibility::HWINEVENTHOOK;
 use windows::Win32::UI::Accessibility::SetWinEventHook;
@@ -249,6 +249,8 @@ enum Command {
     SetHome(Option<Home>),
     /// Whether the window of the display shows in the main window of Vertolis.
     Embed(u32, bool),
+    /// Whether Android veils the picture of the display.
+    Veil(u32, bool),
 }
 
 pub struct Desktop {
@@ -336,6 +338,11 @@ impl Desktop {
     /// Where the main window keeps room for the phone, or none while it does not show it.
     pub fn set_home(&self, home: Option<Home>) {
         self.send(Command::SetHome(home));
+    }
+
+    /// While Android veils its picture, the window may take another shape at once.
+    pub fn veil(&self, display: u32, veiled: bool) {
+        self.send(Command::Veil(display, veiled));
     }
 
     /// Takes effect the next time that the window is shown.
@@ -725,6 +732,8 @@ struct DisplayWindow {
     embedded: bool,
     /// Whether it may be seen there. Windows hides it with the main window, which says nothing of that.
     revealed: bool,
+    /// Android veils its picture, which may then take another shape in sight.
+    veiled: bool,
 }
 
 struct Windows {
@@ -776,7 +785,7 @@ impl Windows {
                 {
                     entry.revealed = true;
                     match (&self.home, entry.embedded) {
-                        (Some(home), true) => home.attach(handle, true),
+                        (Some(home), true) => home.attach(handle, true, entry.veiled),
                         (None, true) => {}
                         (_, false) => show(handle, entry.maximized),
                     }
@@ -810,6 +819,7 @@ impl Windows {
                 self.displays.clear();
             }
             Command::SetHome(home) => self.set_home(home),
+            Command::Veil(display, veiled) => self.displays.entry(display).or_default().veiled = veiled,
             Command::Embed(display, embedded) => {
                 let entry = self.displays.entry(display).or_default();
                 if std::mem::replace(&mut entry.embedded, embedded)
@@ -849,7 +859,7 @@ impl Windows {
             };
             match &self.home {
                 Some(home) if home.is_minimized() => {}
-                Some(home) => home.attach(handle, appears || entry.revealed),
+                Some(home) => home.attach(handle, appears || entry.revealed, entry.veiled),
                 // SAFETY: trivially safe
                 None => drop(unsafe { ShowWindow(handle, SW_HIDE) }),
             }
@@ -889,9 +899,14 @@ impl Windows {
             self.save_placement(display);
         }
         set_title(handle, &app.label);
-        if self.displays.get(&display).is_some_and(|entry| entry.embedded) {
+        if let Some(veiled) = self
+            .displays
+            .get(&display)
+            .filter(|entry| entry.embedded)
+            .map(|entry| entry.veiled)
+        {
             match &self.home {
-                Some(home) => home.attach(handle, reveal),
+                Some(home) => home.attach(handle, reveal, veiled),
                 // SAFETY: trivially safe
                 None => drop(unsafe { ShowWindow(handle, SW_HIDE) }),
             }

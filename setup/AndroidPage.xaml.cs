@@ -66,6 +66,8 @@ internal sealed partial class AndroidPage : Page
     private bool hasCamera;
     /// <summary>The screen then shows Android, or what it does, instead of a picture.</summary>
     private bool isAndroidOn;
+    /// <summary>Whether the phone shows in this page, as the last overview said.</summary>
+    private bool isPhoneHere;
 
     /// <summary>The place of the screen that the background program knows, and the newest one.</summary>
     private JsonNode? reportedPlace;
@@ -170,6 +172,7 @@ internal sealed partial class AndroidPage : Page
         Time.Text = Units.Now();
         Day.Text = Units.Today();
         var isHere = overview.IsPhoneOpen && overview.IsPhoneHere;
+        isPhoneHere = isHere;
         var isElsewhere = overview.IsPhoneOpen && !isHere || !overview.IsPhoneOpen && overview.Front is not null;
         Stop.Visibility = Restart.Visibility = overview.IsRunning ? Visibility.Visible : Visibility.Collapsed;
         Open.Visibility = isHere ? Visibility.Collapsed : Visibility.Visible;
@@ -369,9 +372,15 @@ internal sealed partial class AndroidPage : Page
     private async void Choose(string name)
     {
         var previous = format;
-        Select(name);
+        if (name == previous)
+        {
+            return;
+        }
         try
         {
+            // The phone fades out before its place takes the new shape, and back in once Android has too.
+            await VeilPhoneAsync(true);
+            Select(name);
             await BackgroundProgram.ChangeSettingAsync("phone_format", name);
             Failure.IsOpen = false;
         }
@@ -379,6 +388,24 @@ internal sealed partial class AndroidPage : Page
         {
             ShowFailure(e);
             Select(previous ?? name);
+            await VeilPhoneAsync(false);
+        }
+    }
+
+    /// <summary>Only a phone that shows in this page needs a veil, without which it changes all the same.</summary>
+    private async Task VeilPhoneAsync(bool on)
+    {
+        if (!isPhoneHere)
+        {
+            return;
+        }
+        try
+        {
+            await BackgroundProgram.AskAsync(new JsonObject { ["type"] = "veil_phone", ["on"] = on });
+        }
+        catch (Exception e) when (e is IOException or TimeoutException or InvalidOperationException)
+        {
+            // The background program may be ending, and the phone with it.
         }
     }
 
@@ -598,11 +625,13 @@ internal sealed partial class AndroidPage : Page
         Turn.IsEnabled = false;
         try
         {
+            await VeilPhoneAsync(true);
             ShowTurned((bool)(await BackgroundProgram.AskAsync(new JsonObject { ["type"] = "turn_phone" }))!);
         }
         catch (Exception failure)
         {
             ShowFailure(failure);
+            await VeilPhoneAsync(false);
         }
         Turn.IsEnabled = true;
     }

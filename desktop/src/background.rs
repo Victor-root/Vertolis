@@ -177,6 +177,9 @@ async fn answer(
         Request::Screenshot => return Ok(json!({"path": keeper.session.screenshot().await?})),
         Request::StartRecording => keeper.session.start_recording().await?,
         Request::TurnPhone => return Ok(keeper.session.turn_phone().await?.into()),
+        Request::VeilPhone { on } => {
+            keeper.session.veil_phone(on).await;
+        }
         Request::StopRecording => return Ok(json!({"path": keeper.session.stop_recording().await?})),
         Request::ChangeApp { package, change } => {
             keeper.session.library().lock().await.change(&package, change)?;

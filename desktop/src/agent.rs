@@ -260,6 +260,12 @@ impl Agent {
         .await
     }
 
+    /// Fades the picture of a display out or back in. Returns once it is hidden.
+    pub async fn veil(&self, display: u32, on: bool) -> Result<()> {
+        self.order(json!({"type": "veil", "display": display, "on": on}))
+            .await
+    }
+
     pub async fn show_battery(&self, battery: Battery) -> Result<()> {
         self.order(json!({"type": "battery", "battery": battery})).await
     }
