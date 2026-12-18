@@ -1,0 +1,215 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Victor-root <65600486+Victor-root@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 16:16:41 +0100
+Subject: [PATCH 2/2] vulkan: freeze the display while the guest lays itself
+ out anew
+
+---
+ host/frame_buffer.cpp                         | 86 +++++++++++++++++++
+ host/frame_buffer.h                           |  3 +
+ .../virtio-gpu-gfxstream-renderer-unstable.h  |  4 +
+ host/virtio_gpu_frontend.cpp                  |  6 ++
+ host/virtio_gpu_frontend.h                    |  1 +
+ host/virtio_gpu_gfxstream_renderer.cpp        |  4 +
+ 6 files changed, 104 insertions(+)
+
+diff --git a/host/frame_buffer.cpp b/host/frame_buffer.cpp
+index 995c09f..bb99d3d 100644
+--- a/host/frame_buffer.cpp
++++ b/host/frame_buffer.cpp
+@@ -509,6 +509,11 @@ class FrameBuffer::Impl : public gfxstream::base::EventNotificationSupport<Frame
+         repost();
+     }
+ 
++    // While frozen, the window keeps the last picture of the guest, stretched to the display frame, and
++    // the new ones wait: the user does not see the guest lay itself out anew. Unfrozen, the window shows
++    // the newest.
++    void setDisplayFrozen(bool frozen);
++
+     hwc_rect_t getDisplayFrame() const override {
+         std::lock_guard<std::mutex> lock(m_displayFrameMutex);
+         return m_displayFrame;
+@@ -958,6 +963,14 @@ class FrameBuffer::Impl : public gfxstream::base::EventNotificationSupport<Frame
+     float m_py = 0;
+     // Written by the window that shows the frames, read by the post worker.
+     mutable std::mutex m_displayFrameMutex;
++    // Presents the frozen picture again, if the display is frozen.
++    bool presentFrozen();
++    std::mutex m_freezeMutex;
++    bool m_frozen = false;
++    // Kept alive while frozen, even if the guest lets go of it.
++    ColorBufferPtr m_frozenColorBuffer;
++    HandleType m_newestWhileFrozen = 0;
++    ColorBufferPtr m_newestColorBufferWhileFrozen;
+     hwc_rect_t m_displayFrame = {};
+ 
+     // Async readback
+@@ -2894,6 +2907,17 @@ FrameBuffer::Impl::PostResult FrameBuffer::Impl::postImpl(HandleType p_colorbuff
+         return {AsyncResult::OK_AND_CALLBACK_NOT_SCHEDULED, /*postedToMainDisplay=*/false};
+     }
+ 
++    if (!repaint) {
++        std::lock_guard<std::mutex> freeze(m_freezeMutex);
++        if (m_frozen) {
++            m_newestWhileFrozen = p_colorbuffer;
++            m_newestColorBufferWhileFrozen = colorBuffer;
++            colorBuffer->touch();
++            decColorBufferRefCountLocked(p_colorbuffer);
++            return {AsyncResult::OK_AND_CALLBACK_NOT_SCHEDULED, /*postedToMainDisplay=*/false};
++        }
++    }
++
+     std::optional<AutoLock> lock;
+ #if GFXSTREAM_ENABLE_HOST_GLES
+     std::optional<RecursiveScopedContextBind> bind;
+@@ -3304,8 +3328,68 @@ Renderer::FlushReadPixelPipeline FrameBuffer::Impl::getFlushReadPixelPipeline()
+     return sFrameBuffer_FlushReadPixelPipeline;
+ }
+ 
++void FrameBuffer::Impl::setDisplayFrozen(bool frozen) {
++    if (frozen) {
++        ColorBufferPtr shown;
++        {
++            AutoLock colorBufferMapLock(m_colorBufferMapLock);
++            auto c = m_colorbuffers.find(m_lastPostedColorBuffer);
++            if (c != m_colorbuffers.end()) {
++                shown = c->second.cb;
++            }
++        }
++        std::lock_guard<std::mutex> freeze(m_freezeMutex);
++        m_frozen = true;
++        m_frozenColorBuffer = shown;
++        m_newestWhileFrozen = 0;
++        m_newestColorBufferWhileFrozen.reset();
++        return;
++    }
++    HandleType newest;
++    ColorBufferPtr keptUntilPosted;
++    {
++        std::lock_guard<std::mutex> freeze(m_freezeMutex);
++        if (!m_frozen) {
++            return;
++        }
++        m_frozen = false;
++        newest = m_newestWhileFrozen;
++        keptUntilPosted = std::move(m_newestColorBufferWhileFrozen);
++        m_newestWhileFrozen = 0;
++    }
++    // The frozen picture stays alive until the next freeze: the post worker may still be drawing it.
++    if (!newest || !post(newest, true)) {
++        repost();
++    }
++}
++
++bool FrameBuffer::Impl::presentFrozen() {
++    ColorBufferPtr frozen;
++    {
++        std::lock_guard<std::mutex> freeze(m_freezeMutex);
++        if (!m_frozen) {
++            return false;
++        }
++        frozen = m_frozenColorBuffer;
++    }
++    if (frozen && m_subWin) {
++        AutoLock lock(m_lock);
++        Post postCmd;
++        postCmd.cmd = PostCmd::Post;
++        postCmd.cb = frozen.get();
++        postCmd.colorTransform = GetColorTransform();
++        postCmd.completionCallback =
++            std::make_unique<Post::CompletionCallback>([](std::shared_future<void>) {});
++        sendPostWorkerCmd(std::move(postCmd));
++    }
++    return true;
++}
++
+ bool FrameBuffer::Impl::repost(bool needLockAndBind) {
+     GFXSTREAM_DEBUG("Reposting framebuffer.");
++    if (presentFrozen()) {
++        return true;
++    }
+     if (m_lastPostedColorBuffer && sInitialized.load(std::memory_order_relaxed)) {
+         GFXSTREAM_DEBUG("Has last posted colorbuffer and is initialized; post.");
+         PostResult res = postImplSync(m_lastPostedColorBuffer, needLockAndBind, true);
+@@ -5379,6 +5463,8 @@ void FrameBuffer::setDisplayTranslation(float px, float py) {
+ 
+ void FrameBuffer::setDisplayFrame(const hwc_rect_t& frame) { mImpl->setDisplayFrame(frame); }
+ 
++void FrameBuffer::setDisplayFrozen(bool frozen) { mImpl->setDisplayFrozen(frozen); }
++
+ void FrameBuffer::lockContextStructureRead() { mImpl->lockContextStructureRead(); }
+ 
+ void FrameBuffer::unlockContextStructureRead() { mImpl->unlockContextStructureRead(); }
+diff --git a/host/frame_buffer.h b/host/frame_buffer.h
+index 82eb059..36ea95f 100644
+--- a/host/frame_buffer.h
++++ b/host/frame_buffer.h
+@@ -313,6 +313,9 @@ class FrameBuffer : public gfxstream::base::EventNotificationSupport<FrameBuffer
+     // Where the frames go in the sub-window, see gfxstream_backend_set_display_frame().
+     void setDisplayFrame(const hwc_rect_t& frame);
+ 
++    // See gfxstream_backend_set_display_frozen().
++    void setDisplayFrozen(bool frozen);
++
+     void lockContextStructureRead();
+     void unlockContextStructureRead();
+ 
+diff --git a/host/include/gfxstream/virtio-gpu-gfxstream-renderer-unstable.h b/host/include/gfxstream/virtio-gpu-gfxstream-renderer-unstable.h
+index 7e66b5f..d3e7fd1 100644
+--- a/host/include/gfxstream/virtio-gpu-gfxstream-renderer-unstable.h
++++ b/host/include/gfxstream/virtio-gpu-gfxstream-renderer-unstable.h
+@@ -66,6 +66,10 @@ VG_EXPORT void gfxstream_backend_setup_window(void* native_window_handle, int32_
+ VG_EXPORT void gfxstream_backend_set_display_frame(int32_t x, int32_t y, int32_t width,
+                                                    int32_t height);
+ 
++// While frozen, the window keeps showing the last frame of the guest, stretched to the display frame,
++// and the new frames wait. Unfrozen, it shows the newest. The guest then lays itself out anew unseen.
++VG_EXPORT void gfxstream_backend_set_display_frozen(int frozen);
++
+ VG_EXPORT void gfxstream_backend_set_screen_mask(int width, int height, const uint8_t* rgbaData);
+ 
+ VG_EXPORT void gfxstream_backend_set_screen_background(int width, int height,
+diff --git a/host/virtio_gpu_frontend.cpp b/host/virtio_gpu_frontend.cpp
+index 100f3db..3215e96 100644
+--- a/host/virtio_gpu_frontend.cpp
++++ b/host/virtio_gpu_frontend.cpp
+@@ -1022,6 +1022,12 @@ void VirtioGpuFrontend::setDisplayFrame(int32_t x, int32_t y, int32_t width, int
+     }
+ }
+ 
++void VirtioGpuFrontend::setDisplayFrozen(bool frozen) {
++    if (auto* fb = FrameBuffer::getFB()) {
++        fb->setDisplayFrozen(frozen);
++    }
++}
++
+ void VirtioGpuFrontend::setScreenMask(int width, int height, const uint8_t* rgbaData) {
+     if (!mRenderer) {
+         GFXSTREAM_ERROR("Failed to set screen mask: renderer not available.");
+diff --git a/host/virtio_gpu_frontend.h b/host/virtio_gpu_frontend.h
+index 994db60..71edb89 100644
+--- a/host/virtio_gpu_frontend.h
++++ b/host/virtio_gpu_frontend.h
+@@ -113,6 +113,7 @@ class VirtioGpuFrontend {
+                      int32_t framebufferHeight);
+ 
+     void setDisplayFrame(int32_t x, int32_t y, int32_t width, int32_t height);
++    void setDisplayFrozen(bool frozen);
+ 
+     void setScreenMask(int width, int height, const uint8_t* rgbaData);
+     void setScreenBackground(int width, int height, const uint8_t* rgbaData);
+diff --git a/host/virtio_gpu_gfxstream_renderer.cpp b/host/virtio_gpu_gfxstream_renderer.cpp
+index 1348614..dbbeaa0 100644
+--- a/host/virtio_gpu_gfxstream_renderer.cpp
++++ b/host/virtio_gpu_gfxstream_renderer.cpp
+@@ -920,6 +920,10 @@ VG_EXPORT void gfxstream_backend_set_display_frame(int32_t x, int32_t y, int32_t
+     sFrontend()->setDisplayFrame(x, y, width, height);
+ }
+ 
++VG_EXPORT void gfxstream_backend_set_display_frozen(int frozen) {
++    sFrontend()->setDisplayFrozen(frozen != 0);
++}
++
+ VG_EXPORT void stream_renderer_teardown() {
+     GFXSTREAM_INFO("Gfxstream shutting down.");
+     sFrontend()->teardown();

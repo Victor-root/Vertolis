@@ -1,0 +1,58 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Victor-root <65600486+Victor-root@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 16:16:42 +0100
+Subject: [PATCH 17/17] gpu_display: let the owner freeze the picture of the
+ display
+
+---
+ gpu_display/src/gpu_display_win/surface.rs        | 7 +++++++
+ gpu_display/src/gpu_display_win/window_manager.rs | 4 ++++
+ 2 files changed, 11 insertions(+)
+
+diff --git a/gpu_display/src/gpu_display_win/surface.rs b/gpu_display/src/gpu_display_win/surface.rs
+index 05f7252..496c404 100644
+--- a/gpu_display/src/gpu_display_win/surface.rs
++++ b/gpu_display/src/gpu_display_win/surface.rs
+@@ -49,6 +49,7 @@ use super::window::GuiWindow;
+ use super::window::MessagePacket;
+ use super::window_manager::AppWindowManager as WindowManager;
+ use super::window_manager::KEEP_PROPORTIONS;
++use super::window_manager::WM_OWNER_FREEZE;
+ use super::window_manager::WM_OWNER_SHOW_AREA;
+ use super::window_message_processor::GeneralMessage;
+ use super::window_message_processor::SurfaceResources;
+@@ -73,6 +74,7 @@ extern "C" {
+         fb_height: c_int,
+     );
+     fn gfxstream_backend_set_display_frame(x: c_int, y: c_int, width: c_int, height: c_int);
++    fn gfxstream_backend_set_display_frozen(frozen: c_int);
+ }
+ 
+ // Updates the rectangle in the window's client area to which gfxstream renders.
+@@ -347,6 +349,11 @@ impl Surface {
+             WindowMessage::Other(packet) if packet.msg == WM_OWNER_SHOW_AREA => {
+                 self.show_area(window, packet.w_param, packet.l_param)
+             }
++            #[cfg(feature = "gfxstream_display")]
++            WindowMessage::Other(packet) if packet.msg == WM_OWNER_FREEZE => {
++                // SAFETY: trivially safe
++                unsafe { gfxstream_backend_set_display_frozen(c_int::from(packet.w_param != 0)) }
++            }
+             WindowMessage::Other(packet) => {
+                 // Request default processing for messages that we don't explicitly handle.
+                 if !self.window_manager.handle_other_message(window, &packet) {
+diff --git a/gpu_display/src/gpu_display_win/window_manager.rs b/gpu_display/src/gpu_display_win/window_manager.rs
+index bcca562..8dca205 100644
+--- a/gpu_display/src/gpu_display_win/window_manager.rs
++++ b/gpu_display/src/gpu_display_win/window_manager.rs
+@@ -75,6 +75,10 @@ const OWNER_TIMEOUT_MS: UINT = 2000;
+ /// empty part, the window shows the top left corner of the display, one pixel to one pixel.
+ pub(crate) const WM_OWNER_SHOW_AREA: UINT = WM_APP + 32;
+ pub(crate) const KEEP_PROPORTIONS: WPARAM = 1;
++/// Sent by the owner to the window of a scanout: with a `w_param` of 1, the window keeps showing the
++/// last frame of the guest, stretched to its size, while the guest lays itself out anew; with 0, it
++/// shows the newest frame again.
++pub(crate) const WM_OWNER_FREEZE: UINT = WM_APP + 33;
+ 
+ /// Lets another program manage the window of each guest display.
+ pub(crate) struct AppWindowManager {

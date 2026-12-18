@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Victor-root <65600486+Victor-root@users.noreply.github.com>
 Date: Thu, 17 Dec 2026 21:17:30 +0100
-Subject: [PATCH 15/16] gpu_display: keep the swapchain of gfxstream as large
+Subject: [PATCH 15/17] gpu_display: keep the swapchain of gfxstream as large
  as the window
 
 The sub-window of gfxstream was as large as the guest display, which is

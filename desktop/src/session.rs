@@ -815,12 +815,21 @@ impl Session {
             }
             return Ok(());
         }
-        // The picture stretched while the user held the window, and it fades into the new layout, which
-        // Android draws behind a veil, in a window of its own as in the main window.
         if is_held {
             return Ok(());
         }
-        if self.read(display, |known| known.window != Some(area)) {
+        // A phone that keeps its shape keeps its picture, stretched, until Android has laid it out at the
+        // new size, in a window of its own as in the main window. Another shape takes a veil.
+        let former = self.read(display, |known| known.window.filter(|window| *window != area));
+        let keeps_shape = former.is_some_and(|former| {
+            same_proportions(
+                (former.width as i32, former.height as i32),
+                (area.width as i32, area.height as i32),
+            )
+        });
+        if keeps_shape {
+            self.desktop.freeze(display, true);
+        } else if former.is_some() {
             self.veil_phone(true, suddenly).await;
         }
         let laid_out = self.lay_phone_out(&agent, display, area).await;
@@ -828,6 +837,9 @@ impl Session {
         // taken yet if it is not ready.
         if matches!(laid_out, Ok(true)) && self.read(display, |known| known.at_home) {
             self.desktop.reveal(display);
+        }
+        if keeps_shape {
+            self.desktop.freeze(display, false);
         }
         if !matches!(laid_out, Ok(false)) {
             self.veil_phone(false, false).await;

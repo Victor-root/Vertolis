@@ -91,6 +91,8 @@ const WM_RESIZING: u32 = WM_APP + 7;
 const FILES_DROPPED: usize = 1;
 // Sent to the engine.
 const WM_SHOW_PART: u32 = WM_APP + 32;
+/// With 1, the window keeps the last picture of Android, stretched, until it gets 0.
+const WM_FREEZE: u32 = WM_APP + 33;
 /// With `WM_SHOW_PART`, the user may only resize the window to the proportions of the part.
 const KEEP_PROPORTIONS: usize = 1;
 // Sent by this program to its own window.
@@ -244,6 +246,7 @@ enum Command {
     Prepare(u32, Presentation, oneshot::Sender<Area>),
     Reveal(u32),
     ShowPart(u32, Option<Part>),
+    Freeze(u32, bool),
     Hide(u32),
     Copy(Copied),
     ShareClipboard(bool),
@@ -337,6 +340,12 @@ impl Desktop {
 
     pub fn hide(&self, display: u32) {
         self.send(Command::Hide(display));
+    }
+
+    /// The window keeps the last picture of Android, stretched to its size, until it is unfrozen. The
+    /// user then does not see Android lay the display out anew.
+    pub fn freeze(&self, display: u32, frozen: bool) {
+        self.send(Command::Freeze(display, frozen));
     }
 
     /// Where the main window keeps room for the phone, or none while it does not show it.
@@ -817,6 +826,14 @@ impl Windows {
                             WPARAM(if keeps_proportions { KEEP_PROPORTIONS } else { 0 }),
                             LPARAM(packed as isize),
                         )
+                    };
+                }
+            }
+            Command::Freeze(display, frozen) => {
+                if let Some(handle) = self.handle(display) {
+                    // SAFETY: no pointer is passed. An engine that is gone shows nothing any more.
+                    let _ = unsafe {
+                        PostMessageW(Some(handle), WM_FREEZE, WPARAM(usize::from(frozen)), LPARAM(0))
                     };
                 }
             }
