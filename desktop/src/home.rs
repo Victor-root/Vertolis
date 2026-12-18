@@ -98,6 +98,11 @@ impl Home {
     pub fn attach(&self, handle: HWND, reveal: bool, is_veiled: bool) {
         let Rectangle { x, y, width, height } = self.screen;
         let reveal = reveal && (is_veiled || !changes_proportions(handle, width, height));
+        log::info!(
+            "LAB attach {x},{y} {width}x{height} corner {:?} reveal {reveal} iconic {}",
+            self.corner(),
+            self.is_minimized()
+        );
         // SAFETY: both windows exist or the calls fail without harm, and the region is given to Windows,
         // which deletes it with the window.
         unsafe {
@@ -109,6 +114,24 @@ impl Home {
             // The owner keeps it above itself, hides it with itself, and gives it no taskbar button.
             SetWindowLongPtrW(handle, GWLP_HWNDPARENT, self.window);
             let corner = self.corner();
+            // A window of its own that the user maximized would otherwise take its former size back when the
+            // owner comes back from the taskbar.
+            if IsZoomed(handle).as_bool() {
+                let mut placement = WINDOWPLACEMENT {
+                    length: size_of::<WINDOWPLACEMENT>() as u32,
+                    ..Default::default()
+                };
+                if GetWindowPlacement(handle, &mut placement).is_ok() {
+                    placement.showCmd = SW_SHOWNOACTIVATE.0 as u32;
+                    placement.rcNormalPosition = RECT {
+                        left: corner.x + x,
+                        top: corner.y + y,
+                        right: corner.x + x + width,
+                        bottom: corner.y + y + height,
+                    };
+                    let _ = SetWindowPlacement(handle, &placement);
+                }
+            }
             let shown = if reveal { SWP_SHOWWINDOW } else { SWP_HIDEWINDOW };
             // Right above the main window, which may have come after it. Windows only reorders them when
             // the main window comes to the front.
