@@ -261,8 +261,9 @@ impl Agent {
     }
 
     /// Fades the picture of a display out or back in. Returns once it is hidden.
-    pub async fn veil(&self, display: u32, on: bool) -> Result<()> {
-        self.order(json!({"type": "veil", "display": display, "on": on}))
+    /// At once over a picture that has already lost its shape, else it fades in.
+    pub async fn veil(&self, display: u32, on: bool, at_once: bool) -> Result<()> {
+        self.order(json!({"type": "veil", "display": display, "on": on, "at_once": at_once}))
             .await
     }
 

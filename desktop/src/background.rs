@@ -178,7 +178,7 @@ async fn answer(
         Request::StartRecording => keeper.session.start_recording().await?,
         Request::TurnPhone => return Ok(keeper.session.turn_phone().await?.into()),
         Request::VeilPhone { on } => {
-            keeper.session.veil_phone(on).await;
+            keeper.session.veil_phone(on, false).await;
         }
         Request::StopRecording => return Ok(json!({"path": keeper.session.stop_recording().await?})),
         Request::ChangeApp { package, change } => {

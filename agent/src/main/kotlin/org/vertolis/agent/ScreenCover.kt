@@ -48,12 +48,15 @@ class ScreenCover(private val context: Context) {
         if (cover != null || isVeiled) add(Display.DEFAULT_DISPLAY, cover).veil(isVeiled, animated = false)
     }
 
-    /** Returns once the picture is hidden, or as soon as the veil starts to go. */
-    fun veil(display: Int, on: Boolean) {
+    /**
+     * Returns once the picture is hidden, or as soon as the veil starts to go. It comes at once over a picture
+     * that has already lost its shape, as when the window was maximized: fading it would show it.
+     */
+    fun veil(display: Int, on: Boolean, atOnce: Boolean) {
         val hidden = CountDownLatch(1)
         onMainThread {
             val view = views[display] ?: if (on) add(display, null) else null
-            if (view == null) hidden.countDown() else view.veil(on, animated = true, hidden::countDown)
+            if (view == null) hidden.countDown() else view.veil(on, animated = true, atOnce, hidden::countDown)
         }
         hidden.await(VEIL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
     }
@@ -96,7 +99,7 @@ class ScreenCover(private val context: Context) {
         var isVeiled = false
             private set
 
-        fun veil(on: Boolean, animated: Boolean, hidden: () -> Unit = {}) {
+        fun veil(on: Boolean, animated: Boolean, atOnce: Boolean = false, hidden: () -> Unit = {}) {
             isVeiled = on
             veilAnimation?.cancel()
             spinnerAnimation?.cancel()
@@ -110,7 +113,8 @@ class ScreenCover(private val context: Context) {
                 return
             }
             if (!on) hidden()
-            veilAnimation = animate(veilShare, if (on) 1f else 0f, if (on) VEIL_IN_MS else VEIL_OUT_MS, 0) {
+            val length = if (on) (if (atOnce) 0 else VEIL_IN_MS) else VEIL_OUT_MS
+            veilAnimation = animate(veilShare, if (on) 1f else 0f, length, 0) {
                 veilShare = it
             }.apply {
                 whenDone {

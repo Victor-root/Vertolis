@@ -62,7 +62,9 @@ class RequestHandler(
                     request.getBoolean("buttons"),
                 )
             }
-            "veil" -> done { cover.veil(request.getInt("display"), request.getBoolean("on")) }
+            "veil" -> done {
+                cover.veil(request.getInt("display"), request.getBoolean("on"), request.optBoolean("at_once"))
+            }
             "press" -> done { Input.press(request.getInt("display"), request.getString("button")) }
             "screenshot" -> done { capture.screenshot(request.getInt("port")) }
             "start_recording" -> done { capture.startRecording() }

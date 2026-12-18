@@ -609,6 +609,13 @@ impl WindowThread {
         }
         match event {
             EVENT_OBJECT_LOCATIONCHANGE => windows.follow_home(false),
+            // The phone that it shows stretches until the user lets it go, as in a window of its own.
+            EVENT_SYSTEM_MOVESIZESTART | EVENT_SYSTEM_MOVESIZEEND => {
+                let started = event == EVENT_SYSTEM_MOVESIZESTART;
+                for display in windows.embedded() {
+                    let _ = self.events.send(Event::Resizing { display, started });
+                }
+            }
             EVENT_OBJECT_DESTROY | EVENT_OBJECT_HIDE => {
                 windows.set_home(None);
                 let _ = self.events.send(Event::HomeGone);
@@ -854,6 +861,15 @@ impl Windows {
         let appears = self.home.is_none();
         self.home = home;
         self.follow_home(appears);
+    }
+
+    /// The displays shown in the main window.
+    fn embedded(&self) -> Vec<u32> {
+        let embedded = self
+            .displays
+            .iter()
+            .filter(|(_, entry)| entry.embedded && entry.app.is_some());
+        embedded.map(|(display, _)| *display).collect()
     }
 
     /// Lays the windows over their place, or hides them while the main window has none. Those that

@@ -198,8 +198,9 @@ pub fn detach(handle: HWND) {
     }
 }
 
-/// Tells when the main window moves, changes its size or goes away, while it exists.
-pub struct Follower(HWINEVENTHOOK);
+/// Tells when the main window moves, changes its size or goes away, and when the user starts and stops
+/// moving it or changing its size, while it exists.
+pub struct Follower([HWINEVENTHOOK; 2]);
 
 impl Follower {
     pub fn new(home: &Home, changed: WINEVENTPROC) -> Option<Self> {
@@ -207,23 +208,28 @@ impl Follower {
         // SAFETY: `process` outlives the call, and the function is valid as long as the program runs.
         unsafe {
             GetWindowThreadProcessId(home.host(), Some(&mut process));
-            let hook = SetWinEventHook(
-                EVENT_OBJECT_DESTROY,
-                EVENT_OBJECT_LOCATIONCHANGE,
-                None,
-                changed,
-                process,
-                0,
-                WINEVENT_OUTOFCONTEXT,
-            );
-            (!hook.is_invalid()).then_some(Self(hook))
+            let hook =
+                |first, last| SetWinEventHook(first, last, None, changed, process, 0, WINEVENT_OUTOFCONTEXT);
+            let hooks = [
+                hook(EVENT_OBJECT_DESTROY, EVENT_OBJECT_LOCATIONCHANGE),
+                hook(EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND),
+            ];
+            // Dropped when one is missing, which unhooks the other.
+            let follower = Self(hooks);
+            follower
+                .0
+                .iter()
+                .all(|hook| !hook.is_invalid())
+                .then_some(follower)
         }
     }
 }
 
 impl Drop for Follower {
     fn drop(&mut self) {
-        // SAFETY: the hook was set by this thread.
-        let _ = unsafe { UnhookWinEvent(self.0) };
+        for hook in self.0 {
+            // SAFETY: the hook was set by this thread, or is invalid and the call fails without harm.
+            let _ = unsafe { UnhookWinEvent(hook) };
+        }
     }
 }

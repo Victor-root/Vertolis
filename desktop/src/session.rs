@@ -251,7 +251,7 @@ impl Session {
             if self.read(display, |known| known.phone.is_some()) {
                 self.lay_phone_out(&agent, display, area).await?;
             } else {
-                self.resize(&agent, display, area, false).await?;
+                self.resize(&agent, display, area, false, false).await?;
             }
         }
         let session = self.clone();
@@ -456,22 +456,22 @@ impl Session {
                 known.at_home != at_home || known.phone != Some(shape)
             });
         if changes {
-            self.veil_phone(true).await;
+            self.veil_phone(true, false).await;
         }
         let opened = self.change_phone(at_home).await;
         if opened.is_err() {
-            self.veil_phone(false).await;
+            self.veil_phone(false, false).await;
         }
         opened
     }
 
     /// Returns whether Android veils the phone.
-    pub async fn veil_phone(&self, on: bool) -> bool {
+    pub async fn veil_phone(&self, on: bool, at_once: bool) -> bool {
         if self.phone_veiled.get() == on {
             return on;
         }
         let veiled = match self.agent() {
-            Ok(agent) => agent.veil(MAIN_DISPLAY, on).await,
+            Ok(agent) => agent.veil(MAIN_DISPLAY, on, at_once).await,
             Err(e) => Err(e),
         };
         if let Err(e) = &veiled {
@@ -486,7 +486,7 @@ impl Session {
     /// Shows the phone that Android has laid out, and lifts the veil.
     async fn reveal_phone(&self) {
         self.desktop.reveal(MAIN_DISPLAY);
-        self.veil_phone(false).await;
+        self.veil_phone(false, false).await;
     }
 
     async fn change_phone(&self, at_home: bool) -> Result<()> {
@@ -561,7 +561,7 @@ impl Session {
         }
         // The window goes at once, Android catches up.
         self.desktop.hide(MAIN_DISPLAY);
-        self.veil_phone(false).await;
+        self.veil_phone(false, false).await;
         let hidden = match self.agent() {
             Ok(agent) => agent.hide_phone().await,
             Err(_) => Ok(()),
@@ -658,7 +658,7 @@ impl Session {
         let area = self.present(MAIN_DISPLAY, app).await;
         let opened = async {
             if let Some(area) = area {
-                self.resize(&agent, MAIN_DISPLAY, area, false).await?;
+                self.resize(&agent, MAIN_DISPLAY, area, false, false).await?;
             }
             agent.launch(package, MAIN_DISPLAY).await?;
             let mut changes = self.changed.subscribe();
@@ -718,7 +718,14 @@ impl Session {
     /// Gives Android the size that its window wants, one step after the other: the next one starts once
     /// the app has drawn itself, with the size that the window has by then. In sight, the picture fades
     /// out meanwhile, and back in at its new size.
-    async fn resize(&self, agent: &Agent, display: u32, area: Area, in_sight: bool) -> Result<()> {
+    async fn resize(
+        &self,
+        agent: &Agent,
+        display: u32,
+        area: Area,
+        in_sight: bool,
+        at_once: bool,
+    ) -> Result<()> {
         let (is_followed, changes) = self.change(display, |known| {
             known.wanted = Some(area);
             let changes = known.area != Some(area);
@@ -727,7 +734,7 @@ impl Session {
         if is_followed {
             return Ok(());
         }
-        let is_veiled = in_sight && changes && self.veil(agent, display, true).await;
+        let is_veiled = in_sight && changes && self.veil(agent, display, true, at_once).await;
         let resized = async {
             while let Some(area) = self.read(display, |known| {
                 known.wanted.filter(|_| known.wanted != known.area)
@@ -749,14 +756,14 @@ impl Session {
             self.desktop.show_part(display, None);
         }
         if is_veiled {
-            self.veil(agent, display, false).await;
+            self.veil(agent, display, false, false).await;
         }
         resized
     }
 
     /// Returns whether Android veils the display.
-    async fn veil(&self, agent: &Agent, display: u32, on: bool) -> bool {
-        match agent.veil(display, on).await {
+    async fn veil(&self, agent: &Agent, display: u32, on: bool, at_once: bool) -> bool {
+        match agent.veil(display, on, at_once).await {
             Ok(()) => on,
             Err(e) => {
                 log::warn!("display {display} is not veiled: {e:#}");
@@ -784,7 +791,14 @@ impl Session {
 
     /// The window changed its size. While the user holds it, the engine stretches the picture, which
     /// takes its final size at the end.
-    async fn follow_window(self: &Rc<Self>, agent: Agent, display: u32, area: Area) -> Result<()> {
+    /// The window takes another size suddenly, as when maximized, or when the user lets it go.
+    async fn follow_window(
+        self: &Rc<Self>,
+        agent: Agent,
+        display: u32,
+        area: Area,
+        suddenly: bool,
+    ) -> Result<()> {
         let is_held = self.change(display, |known| {
             known.wanted = Some(area);
             known.is_held
@@ -794,20 +808,20 @@ impl Session {
                 // On its own, the mouse and the keyboard must not wait for the app.
                 let session = self.clone();
                 spawn_local(async move {
-                    if let Err(e) = session.resize(&agent, display, area, true).await {
+                    if let Err(e) = session.resize(&agent, display, area, true, suddenly).await {
                         log::warn!("not resized: {e:#}");
                     }
                 });
             }
             return Ok(());
         }
-        // In a window of its own, the picture stretched while the user held it, and it fades into the new
-        // layout.
+        // The picture stretched while the user held the window, and it fades into the new layout, which
+        // Android draws behind a veil, in a window of its own as in the main window.
         if is_held {
             return Ok(());
         }
-        if self.read(display, |known| !known.at_home && known.window != Some(area)) {
-            self.veil_phone(true).await;
+        if self.read(display, |known| known.window != Some(area)) {
+            self.veil_phone(true, suddenly).await;
         }
         let laid_out = self.lay_phone_out(&agent, display, area).await;
         // In the main window, it was hidden while Android took the new shape, which its place has not
@@ -816,7 +830,7 @@ impl Session {
             self.desktop.reveal(display);
         }
         if !matches!(laid_out, Ok(false)) {
-            self.veil_phone(false).await;
+            self.veil_phone(false, false).await;
         }
         laid_out.map(drop)
     }
@@ -838,7 +852,7 @@ impl Session {
         }
         self.describe_steps(display);
         match wanted {
-            Some(area) if !is_held => self.follow_window(agent, display, area).await,
+            Some(area) if !is_held => self.follow_window(agent, display, area, false).await,
             _ => Ok(()),
         }
     }
@@ -995,7 +1009,7 @@ impl Session {
         };
         self.describe(&event, &agent);
         match event {
-            Event::Resized { display, area } => self.follow_window(agent, display, area).await?,
+            Event::Resized { display, area } => self.follow_window(agent, display, area, true).await?,
             Event::Resizing { display, started } => self.hold_window(agent, display, started).await?,
             Event::CloseRequested { display } if self.read(display, |known| known.phone.is_some()) => {
                 self.close_phone().await?;
