@@ -68,6 +68,7 @@ use crate::format::fit;
 use crate::home;
 use crate::home::Follower;
 use crate::home::Home;
+use crate::home::Still;
 use crate::keyboard::layout_of;
 use crate::placement::Placement;
 use crate::placement::Placements;
@@ -292,6 +293,7 @@ impl Desktop {
                         waiting: None,
                         home: None,
                         follower: None,
+                        lent: None,
                     }),
                 };
                 thread.run(&started_sender);
@@ -754,6 +756,8 @@ struct DisplayWindow {
     revealed: bool,
     /// Android veils its picture, which may then take another shape in sight.
     veiled: bool,
+    /// Over its place in the main window, while its window takes another size out of sight.
+    still: Option<Still>,
 }
 
 struct Windows {
@@ -762,6 +766,8 @@ struct Windows {
     waiting: Option<WaitingWindow>,
     home: Option<Home>,
     follower: Option<Follower>,
+    /// The main window whose page lent the phone out, to tell once it is back.
+    lent: Option<isize>,
 }
 
 /// The window that an app will have, before Android can draw in it.
@@ -809,6 +815,8 @@ impl Windows {
                         (None, true) => {}
                         (_, false) => show(handle, entry.maximized),
                     }
+                    // Under the window, which now covers it.
+                    entry.still = None;
                 }
             }
             Command::ShowPart(display, part) => {
@@ -860,6 +868,7 @@ impl Windows {
                     && !embedded
                     && let Some(handle) = entry.handle.map(window)
                 {
+                    entry.still = None;
                     home::detach(handle);
                     // Its place in the main window says nothing of where its own window goes.
                     entry.app = None;
@@ -891,21 +900,43 @@ impl Windows {
 
     /// Lays the windows over their place, or hides them while the main window has none. Those that
     /// are hidden while Android draws them anew stay so.
-    fn follow_home(&self, appears: bool) {
+    fn follow_home(&mut self, appears: bool) {
+        if let Some(home) = self.home.as_ref().filter(|home| home.is_lent()) {
+            self.lent = Some(home.window);
+            return;
+        }
         for entry in self
             .displays
-            .values()
+            .values_mut()
             .filter(|entry| entry.embedded && entry.app.is_some())
         {
             let Some(handle) = entry.handle.map(window) else {
                 continue;
             };
             match &self.home {
-                Some(home) if home.is_minimized() || home.is_lent() => {}
-                Some(home) => home.attach(handle, appears || entry.revealed, entry.veiled),
-                // SAFETY: trivially safe
-                None => drop(unsafe { ShowWindow(handle, SW_HIDE) }),
+                Some(home) if home.is_minimized() => {}
+                Some(home) => {
+                    // Until Android has laid the phone out at its new size, which reveals it.
+                    // SAFETY: trivially safe
+                    if entry.revealed && home.resizes(handle) && unsafe { IsWindowVisible(handle) }.as_bool()
+                    {
+                        entry.still = entry.still.take().or_else(|| Still::take(handle, home));
+                        entry.revealed = false;
+                    }
+                    if let Some(still) = &entry.still {
+                        still.lay(home);
+                    }
+                    home.attach(handle, appears || entry.revealed, entry.veiled);
+                }
+                None => {
+                    entry.still = None;
+                    // SAFETY: trivially safe
+                    let _ = unsafe { ShowWindow(handle, SW_HIDE) };
+                }
             }
+        }
+        if let Some(lent) = self.lent.take() {
+            Home::take_back(lent);
         }
     }
 
@@ -992,6 +1023,7 @@ impl Windows {
         if let Some(entry) = self.displays.get_mut(&display) {
             entry.app = None;
             entry.revealed = false;
+            entry.still = None;
             if let Some(handle) = entry.handle {
                 // SAFETY: trivially safe
                 let _ = unsafe { ShowWindow(window(handle), SW_HIDE) };

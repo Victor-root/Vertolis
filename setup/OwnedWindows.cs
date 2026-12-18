@@ -36,14 +36,19 @@ internal sealed unsafe partial class OwnedWindows
     private const uint ThumbnailClientAreaOnly = 0x10;
     /// <summary>Read by the background program, which leaves the phone alone while it is set.</summary>
     private const string LentProperty = "Vertolis.PhoneLent";
+    /// <summary>Sent by the background program once the phone, or a still picture of it, covers its place again.</summary>
+    private static readonly uint TakenBack = RegisterWindowMessage("Vertolis.PhoneTakenBack");
 
     private readonly nint owner;
     private readonly Func<Rectangle?> place;
     private readonly Action placeAgain;
     private readonly DispatcherQueueTimer animationEnd;
-    /// <summary>The phone, once seen, which stays the same window while Android runs.</summary>
+    /// <summary>The window lent out, the phone or a still picture of it, remembered while it is away.</summary>
     private nint phone;
     private nint picture;
+    /// <summary>The window that the picture shows.</summary>
+    private nint pictured;
+    private bool isLent;
 
     private OwnedWindows(nint owner, Func<Rectangle?> place, Action placeAgain)
     {
@@ -87,12 +92,16 @@ internal sealed unsafe partial class OwnedWindows
         {
             follower.Moved();
         }
+        else if (message == TakenBack)
+        {
+            follower.HidePicture();
+        }
         return DefSubclassProc(window, message, wParam, lParam);
     }
 
     private void Moved()
     {
-        if (picture == 0)
+        if (!isLent)
         {
             Move();
             return;
@@ -150,6 +159,12 @@ internal sealed unsafe partial class OwnedWindows
         {
             return;
         }
+        // The background program may lay a still picture of the phone over its place, in a window of its own.
+        if (picture != 0 && pictured != phone)
+        {
+            DwmUnregisterThumbnail(picture);
+            picture = 0;
+        }
         if (picture == 0)
         {
             if (DwmRegisterThumbnail(owner, phone, out picture) != 0)
@@ -157,7 +172,12 @@ internal sealed unsafe partial class OwnedWindows
                 picture = 0;
                 return;
             }
+            pictured = phone;
+        }
+        if (!isLent)
+        {
             SetProp(owner, LentProperty, 1);
+            isLent = true;
         }
         ShowPicture();
         SetWindowLongPtr(phone, OwnerSlot, 0);
@@ -187,15 +207,28 @@ internal sealed unsafe partial class OwnedWindows
         DwmUpdateThumbnailProperties(picture, ref properties);
     }
 
-    /// <summary>The background program lays the phone over its place again, unless the window is minimized.</summary>
+    /// <summary>
+    /// The background program lays the phone over its place again, unless the window is minimized. The
+    /// picture stays under it until then.
+    /// </summary>
     private void GiveBack()
     {
-        if (picture == 0)
+        if (!isLent)
         {
             return;
         }
         RemoveProp(owner, LentProperty);
+        isLent = false;
         placeAgain();
+    }
+
+    /// <summary>Once the phone is over its place again, unless the page lent it out again since.</summary>
+    private void HidePicture()
+    {
+        if (picture == 0 || isLent)
+        {
+            return;
+        }
         DwmUnregisterThumbnail(picture);
         picture = 0;
     }
@@ -273,6 +306,9 @@ internal sealed unsafe partial class OwnedWindows
 
     [LibraryImport("user32.dll", EntryPoint = "RemovePropW", StringMarshalling = StringMarshalling.Utf16)]
     private static partial nint RemoveProp(nint window, string name);
+
+    [LibraryImport("user32.dll", EntryPoint = "RegisterWindowMessageW", StringMarshalling = StringMarshalling.Utf16)]
+    private static partial uint RegisterWindowMessage(string name);
 
     [LibraryImport("dwmapi.dll")]
     private static partial int DwmRegisterThumbnail(nint destination, nint source, out nint thumbnail);

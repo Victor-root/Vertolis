@@ -838,8 +838,8 @@ impl Session {
         }
         let laid_out = self.lay_phone_out(&agent, display, area).await;
         // In the main window, it was hidden while Android took the new shape, which its place has not
-        // taken yet if it is not ready.
-        if matches!(laid_out, Ok(true)) && self.read(display, |known| known.at_home) {
+        // taken yet if it is not ready, or the new size.
+        if !matches!(laid_out, Ok(false)) && self.read(display, |known| known.at_home) {
             self.desktop.reveal(display);
         }
         if keeps_shape {
