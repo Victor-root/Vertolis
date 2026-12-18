@@ -819,13 +819,17 @@ impl Session {
             return Ok(());
         }
         // A phone that keeps its shape keeps its picture, stretched, until Android has laid it out at the
-        // new size, in a window of its own as in the main window. Another shape takes a veil.
-        let former = self.read(display, |known| known.window.filter(|window| *window != area));
+        // new size: always in a window of its own, which fits it, and in the main window unless its place
+        // takes another shape, which takes a veil.
+        let (former, at_home) = self.read(display, |known| {
+            (known.window.filter(|window| *window != area), known.at_home)
+        });
         let keeps_shape = former.is_some_and(|former| {
-            same_proportions(
-                (former.width as i32, former.height as i32),
-                (area.width as i32, area.height as i32),
-            )
+            !at_home
+                || same_proportions(
+                    (former.width as i32, former.height as i32),
+                    (area.width as i32, area.height as i32),
+                )
         });
         if keeps_shape {
             self.desktop.freeze(display, true);
