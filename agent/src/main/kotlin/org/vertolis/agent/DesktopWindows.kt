@@ -47,6 +47,8 @@ class DesktopWindows(private val context: Context) {
 
     private class Size(val width: Int, val height: Int, val density: Int)
 
+    private data class PhoneLook(val display: Int, val width: Int, val height: Int, val density: Int, val buttons: Boolean)
+
     private val displays = context.getSystemService(DisplayManager::class.java)
     private val overlays = context.getSystemService(OverlayManager::class.java)
     private val handler = Handler(HandlerThread("desktop-windows").apply { start() }.looper)
@@ -65,6 +67,9 @@ class DesktopWindows(private val context: Context) {
 
     /** Whether the whole phone shows the navigation buttons of Android. */
     private var hasButtons = false
+
+    /** How the whole phone shows, once Android has laid it out. */
+    private var phoneLook: PhoneLook? = null
 
     /** The app that the user sees, if any. */
     @Volatile
@@ -153,7 +158,11 @@ class DesktopWindows(private val context: Context) {
 
     /** Shows the whole phone in the top left corner of a display, with its navigation buttons or not. */
     fun showPhone(display: Int, width: Int, height: Int, density: Int, buttons: Boolean) = await { done ->
+        val look = PhoneLook(display, width, height, density, buttons)
+        // Nothing would draw anew.
+        if (look == phoneLook) return@await done()
         val screen = requireNotNull(displays.getDisplay(display)) { "display $display is gone" }.mode
+        phoneLook = look
         if (phone != display || hasButtons != buttons) useSystemBars(true, buttons)
         if (phone != display) {
             phone = display
@@ -167,29 +176,35 @@ class DesktopWindows(private val context: Context) {
         WindowManagerGlobal.getWindowManagerService().setForcedDisplaySize(display, width, height)
         // Android would put the picture in the middle.
         placeDisplay(display, false, (width - screen.physicalWidth) / 2, (height - screen.physicalHeight) / 2)
-        // The desktop shows the phone again once it no longer has the previous size anywhere, and once the
-        // apps that start again for it, such as the home screen, have stopped rearranging themselves.
+        // The desktop shows the phone again once the apps that start again for it, such as the home screen,
+        // and the system bars have drawn themselves anew and stopped rearranging themselves. Not with a sync
+        // of the area: the bar of the home screen may never get a buffer for it, and Android then keeps the
+        // old picture until it gives up, five seconds later.
         val area = areas[display] ?: return@await done()
-        afterDrawing(WindowContainerTransaction().setBounds(area, Rect())) {
-            Thread {
-                waitForStillPicture()
-                done()
-            }.start()
+        val painters = visibleTasks().mapNotNull { it.topActivity?.packageName } + SYSTEM_UI
+        val before = images(painters)
+        organizer.applyTransaction(WindowContainerTransaction().setBounds(area, Rect()))
+        Thread {
+            waitForStillPicture(painters, before)
+            done()
+        }.start()
+    }
+
+    /** Until the apps have drawn something new since [before], then nothing for a moment. */
+    private fun waitForStillPicture(apps: List<String>, before: Int) {
+        val limit = SystemClock.uptimeMillis() + STILL_TIMEOUT_MS
+        var previous = before
+        while (SystemClock.uptimeMillis() < limit) {
+            Thread.sleep(STILL_POLL_MS)
+            val images = images(apps)
+            if (images == previous && images != before) return
+            previous = images
         }
     }
 
-    /** Until the apps in front draw nothing new for a moment, as Android counts their images. */
-    private fun waitForStillPicture() {
-        val apps = visibleTasks().mapNotNull { it.topActivity?.packageName }.distinct()
-        val limit = SystemClock.uptimeMillis() + STILL_TIMEOUT_MS
-        var previous = -1
-        while (SystemClock.uptimeMillis() < limit) {
-            val images = apps.sumOf { DrawingTimes.read(SystemReport.lines("gfxinfo", it))?.images ?: 0 }
-            if (images == previous) return
-            previous = images
-            Thread.sleep(STILL_POLL_MS)
-        }
-    }
+    /** How many images the apps have drawn, as Android counts them. */
+    private fun images(apps: List<String>) =
+        apps.distinct().sumOf { DrawingTimes.read(SystemReport.lines("gfxinfo", it))?.images ?: 0 }
 
     fun showsPhone(display: Int) = phone == display
 
@@ -201,6 +216,7 @@ class DesktopWindows(private val context: Context) {
         await { done ->
             phone?.let { display ->
                 phone = null
+                phoneLook = null
                 useSystemBars(false)
                 placeDisplay(display, true, 0, 0)
                 WindowManagerGlobal.getWindowManagerService().clearForcedDisplaySize(display)
@@ -396,6 +412,7 @@ class DesktopWindows(private val context: Context) {
         /** Without a new image for this long, the picture is still. */
         const val STILL_POLL_MS = 80L
         const val STILL_TIMEOUT_MS = 1500L
+        const val SYSTEM_UI = "com.android.systemui"
         const val MAX_TASKS = 100
 
         val PORTRAIT = setOf(
