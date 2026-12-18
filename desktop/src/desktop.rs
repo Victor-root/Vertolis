@@ -901,7 +901,7 @@ impl Windows {
                 continue;
             };
             match &self.home {
-                Some(home) if home.is_minimized() => {}
+                Some(home) if home.is_minimized() || home.is_lent() => {}
                 Some(home) => home.attach(handle, appears || entry.revealed, entry.veiled),
                 // SAFETY: trivially safe
                 None => drop(unsafe { ShowWindow(handle, SW_HIDE) }),

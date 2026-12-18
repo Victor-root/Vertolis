@@ -1,46 +1,104 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Microsoft.UI.Dispatching;
 
 namespace Vertolis.Setup;
 
 /// <summary>
 /// Keeps the window that the background program lays over the main window, the phone, at its place
 /// while the main window moves: it moves in the same instant, where Windows would move it a moment later.
+/// While Windows animates the main window, as it maximizes, restores or minimizes it, the phone is a
+/// live picture of itself drawn by Windows inside the main window, which then moves with it: the window
+/// of the phone itself would only jump to its new place.
 /// </summary>
 internal sealed unsafe partial class OwnedWindows
 {
     private const uint WindowPositionChanged = 0x0047;
+    private const uint SystemCommand = 0x0112;
+    private const nint Minimize = 0xF020;
+    private const nint Maximize = 0xF030;
+    private const nint Restore = 0xF120;
+    private const nint CommandMask = 0xFFF0;
     private const uint PreviousWindow = 3;
     private const uint OwnerWindow = 4;
+    private const int OwnerSlot = -8;
     /// <summary>SWP_NOSIZE, SWP_NOZORDER and SWP_NOACTIVATE.</summary>
     private const uint MoveOnly = 0x0001 | 0x0004 | 0x0010;
     private const nuint SubclassId = 1;
+    private const uint GetClientAreaAnimation = 0x1042;
+    /// <summary>Far from every screen, where Windows still draws it.</summary>
+    private const int Away = -32000;
+    /// <summary>Longer than the animations of Windows, counted from the last move of the main window.</summary>
+    private static readonly TimeSpan AnimationLength = TimeSpan.FromMilliseconds(350);
+    private const uint ThumbnailDestination = 0x1;
+    private const uint ThumbnailOpacity = 0x4;
+    private const uint ThumbnailVisible = 0x8;
+    private const uint ThumbnailClientAreaOnly = 0x10;
+    /// <summary>Read by the background program, which leaves the phone alone while it is set.</summary>
+    private const string LentProperty = "Vertolis.PhoneLent";
 
     private readonly nint owner;
-    private readonly Func<(int X, int Y)?> place;
+    private readonly Func<Rectangle?> place;
+    private readonly Action placeAgain;
+    private readonly DispatcherQueueTimer animationEnd;
+    /// <summary>The phone, once seen, which stays the same window while Android runs.</summary>
+    private nint phone;
+    private nint picture;
 
-    private OwnedWindows(nint owner, Func<(int X, int Y)?> place)
+    private OwnedWindows(nint owner, Func<Rectangle?> place, Action placeAgain)
     {
         this.owner = owner;
         this.place = place;
+        this.placeAgain = placeAgain;
+        animationEnd = DispatcherQueue.GetForCurrentThread().CreateTimer();
+        animationEnd.Interval = AnimationLength;
+        animationEnd.IsRepeating = false;
+        animationEnd.Tick += (_, _) => GiveBack();
     }
 
-    /// <param name="place">Where the owned windows go, from the corner of the inside of the window, in pixels.</param>
-    public static void Follow(nint owner, Func<(int X, int Y)?> place)
+    /// <param name="place">Where the phone goes, from the corner of the inside of the window, in pixels.</param>
+    /// <param name="placeAgain">Tells the background program the place of the phone again.</param>
+    public static OwnedWindows Follow(nint owner, Func<Rectangle?> place, Action placeAgain)
     {
+        var follower = new OwnedWindows(owner, place, placeAgain);
         // The main window lives as long as the program, and what follows it too.
-        var follower = GCHandle.ToIntPtr(GCHandle.Alloc(new OwnedWindows(owner, place)));
-        SetWindowSubclass(owner, &Procedure, SubclassId, follower);
+        SetWindowSubclass(owner, &Procedure, SubclassId, GCHandle.ToIntPtr(GCHandle.Alloc(follower)));
+        return follower;
+    }
+
+    /// <summary>The page laid the phone out anew.</summary>
+    public void PlaceChanged()
+    {
+        if (picture != 0)
+        {
+            ShowPicture();
+        }
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
     private static nint Procedure(nint window, uint message, nint wParam, nint lParam, nuint id, nint data)
     {
-        if (message == WindowPositionChanged)
+        var follower = (OwnedWindows)GCHandle.FromIntPtr(data).Target!;
+        if (message == SystemCommand && (wParam & CommandMask) is Minimize or Maximize or Restore)
         {
-            ((OwnedWindows)GCHandle.FromIntPtr(data).Target!).Move();
+            follower.Lend();
+        }
+        else if (message == WindowPositionChanged)
+        {
+            follower.Moved();
         }
         return DefSubclassProc(window, message, wParam, lParam);
+    }
+
+    private void Moved()
+    {
+        if (picture == 0)
+        {
+            Move();
+            return;
+        }
+        animationEnd.Stop();
+        animationEnd.Start();
     }
 
     /// <summary>The windows of this program are left alone.</summary>
@@ -53,17 +111,97 @@ internal sealed unsafe partial class OwnedWindows
         var corner = default(Point);
         ClientToScreen(owner, ref corner);
         var (x, y) = (corner.X + at.X, corner.Y + at.Y);
-        // The windows that a window owns are right above it.
-        for (var above = GetWindow(owner, PreviousWindow); above != 0 && GetWindow(above, OwnerWindow) == owner; above = GetWindow(above, PreviousWindow))
+        foreach (var window in ForeignOwnedWindows())
         {
-            GetWindowThreadProcessId(above, out var process);
-            if (process != Environment.ProcessId && IsWindowVisible(above) && GetWindowRect(above, out var bounds)
-                && (bounds.Left != x || bounds.Top != y))
+            if (GetWindowRect(window, out var bounds) && (bounds.Left != x || bounds.Top != y))
             {
-                SetWindowPos(above, 0, x, y, 0, 0, MoveOnly);
+                SetWindowPos(window, 0, x, y, 0, 0, MoveOnly);
             }
         }
     }
+
+    /// <summary>The windows that a window owns are right above it.</summary>
+    private IEnumerable<nint> ForeignOwnedWindows()
+    {
+        for (var above = GetWindow(owner, PreviousWindow); above != 0 && GetWindow(above, OwnerWindow) == owner; above = GetWindow(above, PreviousWindow))
+        {
+            GetWindowThreadProcessId(above, out var process);
+            if (process != Environment.ProcessId && IsWindowVisible(above))
+            {
+                yield return above;
+            }
+        }
+    }
+
+    /// <summary>
+    /// The phone leaves the screen, still drawn by Windows, and its picture takes its place in the main
+    /// window, out of the hands of the owner, which would hide it as it minimizes.
+    /// </summary>
+    private void Lend()
+    {
+        var isAnimated = 0;
+        if (!SystemParametersInfo(GetClientAreaAnimation, 0, ref isAnimated, 0) || isAnimated == 0 || place() is null)
+        {
+            return;
+        }
+        // Away, it is still lent: the window was minimized before Windows gave it back.
+        phone = ForeignOwnedWindows().FirstOrDefault(IsAway(phone) ? phone : 0);
+        if (phone == 0)
+        {
+            return;
+        }
+        if (picture == 0)
+        {
+            if (DwmRegisterThumbnail(owner, phone, out picture) != 0)
+            {
+                picture = 0;
+                return;
+            }
+            SetProp(owner, LentProperty, 1);
+        }
+        ShowPicture();
+        SetWindowLongPtr(phone, OwnerSlot, 0);
+        SetWindowPos(phone, 0, Away, Away, 0, 0, MoveOnly);
+        animationEnd.Stop();
+        animationEnd.Start();
+    }
+
+    private static bool IsAway(nint window) =>
+        window != 0 && IsWindowVisible(window) && GetWindow(window, OwnerWindow) == 0
+            && GetWindowRect(window, out var bounds) && bounds.Left == Away;
+
+    private void ShowPicture()
+    {
+        if (place() is not { } at)
+        {
+            return;
+        }
+        var properties = new ThumbnailProperties
+        {
+            Flags = ThumbnailDestination | ThumbnailOpacity | ThumbnailVisible | ThumbnailClientAreaOnly,
+            Destination = new Bounds { Left = at.X, Top = at.Y, Right = at.X + at.Width, Bottom = at.Y + at.Height },
+            Opacity = byte.MaxValue,
+            IsVisible = 1,
+            IsClientAreaOnly = 1,
+        };
+        DwmUpdateThumbnailProperties(picture, ref properties);
+    }
+
+    /// <summary>The background program lays the phone over its place again, unless the window is minimized.</summary>
+    private void GiveBack()
+    {
+        if (picture == 0)
+        {
+            return;
+        }
+        RemoveProp(owner, LentProperty);
+        placeAgain();
+        DwmUnregisterThumbnail(picture);
+        picture = 0;
+    }
+
+    /// <summary>In pixels.</summary>
+    public readonly record struct Rectangle(int X, int Y, int Width, int Height);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct Point
@@ -79,6 +217,17 @@ internal sealed unsafe partial class OwnedWindows
         public int Top;
         public int Right;
         public int Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ThumbnailProperties
+    {
+        public uint Flags;
+        public Bounds Destination;
+        public Bounds Source;
+        public byte Opacity;
+        public int IsVisible;
+        public int IsClientAreaOnly;
     }
 
     [LibraryImport("comctl32.dll")]
@@ -110,4 +259,27 @@ internal sealed unsafe partial class OwnedWindows
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
+
+    [LibraryImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
+    private static partial nint SetWindowLongPtr(nint window, int slot, nint value);
+
+    [LibraryImport("user32.dll", EntryPoint = "SystemParametersInfoW")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SystemParametersInfo(uint action, uint parameter, ref int value, uint change);
+
+    [LibraryImport("user32.dll", EntryPoint = "SetPropW", StringMarshalling = StringMarshalling.Utf16)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetProp(nint window, string name, nint value);
+
+    [LibraryImport("user32.dll", EntryPoint = "RemovePropW", StringMarshalling = StringMarshalling.Utf16)]
+    private static partial nint RemoveProp(nint window, string name);
+
+    [LibraryImport("dwmapi.dll")]
+    private static partial int DwmRegisterThumbnail(nint destination, nint source, out nint thumbnail);
+
+    [LibraryImport("dwmapi.dll")]
+    private static partial int DwmUnregisterThumbnail(nint thumbnail);
+
+    [LibraryImport("dwmapi.dll")]
+    private static partial int DwmUpdateThumbnailProperties(nint thumbnail, ref ThumbnailProperties properties);
 }

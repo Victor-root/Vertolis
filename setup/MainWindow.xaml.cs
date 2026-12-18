@@ -33,7 +33,8 @@ internal sealed partial class MainWindow : Window
         SettingsItem.Content = Texts.Get("Settings");
         settings = new SettingsPage(follow => Accent.Use(follow, Root));
         android.Host = WinRT.Interop.WindowNative.GetWindowHandle(this);
-        OwnedWindows.Follow(android.Host, () => android.ScreenCorner);
+        var owned = OwnedWindows.Follow(android.Host, () => android.Screen, android.ReportPlaceAgain);
+        android.ScreenMoved += owned.PlaceChanged;
         appPage = new AppPage(async () =>
         {
             Pages.SelectedItem = AndroidItem;

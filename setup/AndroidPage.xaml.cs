@@ -136,8 +136,20 @@ internal sealed partial class AndroidPage : Page
     public nint Host { get; set; }
 
     /// <summary>Where the screen is, from the corner of the inside of the main window, in pixels.</summary>
-    public (int X, int Y)? ScreenCorner =>
-        place?["screen"] is JsonObject screen ? ((int)screen["x"]!, (int)screen["y"]!) : null;
+    public OwnedWindows.Rectangle? Screen =>
+        place?["screen"] is JsonObject screen
+            ? new((int)screen["x"]!, (int)screen["y"]!, (int)screen["width"]!, (int)screen["height"]!)
+            : null;
+
+    /// <summary>When the screen takes another place or size.</summary>
+    public event Action? ScreenMoved;
+
+    /// <summary>The background program lays the phone over its place again, which it may have left.</summary>
+    public void ReportPlaceAgain()
+    {
+        reportedPlace = null;
+        ReportPlace();
+    }
 
     /// <summary>Until the background program knows where the screen is, so that Android opens there.</summary>
     public async Task ReportPlaceAsync()
@@ -283,7 +295,12 @@ internal sealed partial class AndroidPage : Page
     /// <summary>Sends the newest place, one after the other so that none overtakes another.</summary>
     private async void ReportPlace()
     {
+        var former = Screen;
         place = isShown && Host != 0 && XamlRoot is { } root ? Place(root.RasterizationScale) : null;
+        if (Screen != former)
+        {
+            ScreenMoved?.Invoke();
+        }
         if (isReporting)
         {
             return;

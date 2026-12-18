@@ -21,6 +21,7 @@ use windows::Win32::UI::Accessibility::SetWinEventHook;
 use windows::Win32::UI::Accessibility::UnhookWinEvent;
 use windows::Win32::UI::Accessibility::WINEVENTPROC;
 use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::w;
 
 /// In pixels, from the top left corner of the inside of the main window.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
@@ -70,6 +71,13 @@ impl Home {
         unsafe { IsIconic(self.host()) }.as_bool()
     }
 
+    /// While Windows animates the main window, the page shows a live picture of the phone, whose window is
+    /// away: it must not be laid over its place.
+    pub fn is_lent(&self) -> bool {
+        // SAFETY: the name is a valid string, and the call fails without harm if the window is gone.
+        !unsafe { GetPropW(self.host(), w!("Vertolis.PhoneLent")) }.is_invalid()
+    }
+
     /// Where the main window is on the screen.
     fn corner(&self) -> POINT {
         let mut corner = POINT::default();
@@ -106,8 +114,13 @@ impl Home {
             if style != wanted {
                 SetWindowLongPtrW(handle, GWL_STYLE, wanted);
             }
-            // The owner keeps it above itself, hides it with itself, and gives it no taskbar button.
+            // The owner keeps it above itself, hides it with itself, and gives it no taskbar button, even
+            // while the page lends it out of its hands.
             SetWindowLongPtrW(handle, GWLP_HWNDPARENT, self.window);
+            let extended = GetWindowLongPtrW(handle, GWL_EXSTYLE);
+            if extended & WS_EX_TOOLWINDOW.0 as isize == 0 {
+                SetWindowLongPtrW(handle, GWL_EXSTYLE, extended | WS_EX_TOOLWINDOW.0 as isize);
+            }
             let corner = self.corner();
             // A window of its own that the user maximized would otherwise take its former size back when the
             // owner comes back from the taskbar.
@@ -185,6 +198,8 @@ pub fn detach(handle: HWND) {
             style & !(WS_POPUP.0 as isize) | WS_OVERLAPPEDWINDOW.0 as isize,
         );
         SetWindowLongPtrW(handle, GWLP_HWNDPARENT, 0);
+        let extended = GetWindowLongPtrW(handle, GWL_EXSTYLE);
+        SetWindowLongPtrW(handle, GWL_EXSTYLE, extended & !(WS_EX_TOOLWINDOW.0 as isize));
         SetWindowRgn(handle, None, true);
         let _ = SetWindowPos(
             handle,
