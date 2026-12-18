@@ -25,6 +25,8 @@ internal sealed unsafe partial class OwnedWindows
     /// <summary>SWP_NOSIZE, SWP_NOZORDER and SWP_NOACTIVATE.</summary>
     private const uint MoveOnly = 0x0001 | 0x0004 | 0x0010;
     private const nuint SubclassId = 1;
+    private const int SimpleRegion = 2;
+    private const int ComplexRegion = 3;
     /// <summary>SPI_GETANIMATION, whether Windows animates the windows as they maximize, restore or minimize.</summary>
     private const uint GetAnimation = 0x0048;
     /// <summary>Far from every screen, where Windows still draws it.</summary>
@@ -32,6 +34,7 @@ internal sealed unsafe partial class OwnedWindows
     /// <summary>Longer than the animations of Windows, counted from the last move of the main window.</summary>
     private static readonly TimeSpan AnimationLength = TimeSpan.FromMilliseconds(350);
     private const uint ThumbnailDestination = 0x1;
+    private const uint ThumbnailSource = 0x2;
     private const uint ThumbnailOpacity = 0x4;
     private const uint ThumbnailVisible = 0x8;
     private const uint ThumbnailClientAreaOnly = 0x10;
@@ -46,9 +49,14 @@ internal sealed unsafe partial class OwnedWindows
     private readonly DispatcherQueueTimer animationEnd;
     /// <summary>The window lent out, the phone or a still picture of it, remembered while it is away.</summary>
     private nint phone;
-    private nint picture;
-    /// <summary>The window that the picture shows.</summary>
+    /// <summary>
+    /// The picture, in as many parts as the shape of the window, which Windows ignores in such pictures:
+    /// the corners that it cuts would otherwise show.
+    /// </summary>
+    private readonly List<(nint Thumbnail, Bounds Source)> picture = [];
+    /// <summary>The window that the picture shows, and the size of its inside then.</summary>
     private nint pictured;
+    private (int Width, int Height) picturedSize;
     private bool isLent;
 
     private OwnedWindows(nint owner, Func<Rectangle?> place, Action placeAgain)
@@ -75,7 +83,7 @@ internal sealed unsafe partial class OwnedWindows
     /// <summary>The page laid the phone out anew.</summary>
     public void PlaceChanged()
     {
-        if (picture != 0)
+        if (picture.Count > 0)
         {
             ShowPicture();
         }
@@ -161,19 +169,13 @@ internal sealed unsafe partial class OwnedWindows
             return;
         }
         // The background program may lay a still picture of the phone over its place, in a window of its own.
-        if (picture != 0 && pictured != phone)
+        if (pictured != phone)
         {
-            DwmUnregisterThumbnail(picture);
-            picture = 0;
+            ForgetPicture();
         }
-        if (picture == 0)
+        if (picture.Count == 0 && !TakePicture())
         {
-            if (DwmRegisterThumbnail(owner, phone, out picture) != 0)
-            {
-                picture = 0;
-                return;
-            }
-            pictured = phone;
+            return;
         }
         if (!isLent)
         {
@@ -191,21 +193,78 @@ internal sealed unsafe partial class OwnedWindows
         window != 0 && IsWindowVisible(window) && GetWindow(window, OwnerWindow) == 0
             && GetWindowRect(window, out var bounds) && bounds.Left == Away;
 
+    /// <summary>One part for each rectangle of the shape of the phone, or the whole window.</summary>
+    private bool TakePicture()
+    {
+        if (!GetClientRect(phone, out var inside) || inside.Right == 0 || inside.Bottom == 0)
+        {
+            return false;
+        }
+        foreach (var source in Shape(phone) ?? [inside])
+        {
+            if (DwmRegisterThumbnail(owner, phone, out var thumbnail) != 0)
+            {
+                ForgetPicture();
+                return false;
+            }
+            picture.Add((thumbnail, source));
+        }
+        pictured = phone;
+        picturedSize = (inside.Right, inside.Bottom);
+        return true;
+    }
+
+    /// <summary>The rectangles of the shape given to the window, if any.</summary>
+    private static Bounds[]? Shape(nint window)
+    {
+        var shape = CreateRectRgn(0, 0, 0, 0);
+        try
+        {
+            if (GetWindowRgn(window, shape) is not (SimpleRegion or ComplexRegion))
+            {
+                return null;
+            }
+            var length = GetRegionData(shape, 0, null);
+            var data = new byte[length];
+            fixed (byte* start = data)
+            {
+                if (GetRegionData(shape, length, start) != length)
+                {
+                    return null;
+                }
+                var header = (RegionHeader*)start;
+                return new ReadOnlySpan<Bounds>(start + header->Size, (int)header->Count).ToArray();
+            }
+        }
+        finally
+        {
+            DeleteObject(shape);
+        }
+    }
+
+    /// <summary>Each part stretched as the whole, their edges rounded alike so that they meet.</summary>
     private void ShowPicture()
     {
         if (place() is not { } at)
         {
             return;
         }
-        var properties = new ThumbnailProperties
+        var (width, height) = picturedSize;
+        int Across(int x) => at.X + (int)Math.Round((double)x * at.Width / width);
+        int Down(int y) => at.Y + (int)Math.Round((double)y * at.Height / height);
+        foreach (var (thumbnail, source) in picture)
         {
-            Flags = ThumbnailDestination | ThumbnailOpacity | ThumbnailVisible | ThumbnailClientAreaOnly,
-            Destination = new Bounds { Left = at.X, Top = at.Y, Right = at.X + at.Width, Bottom = at.Y + at.Height },
-            Opacity = byte.MaxValue,
-            IsVisible = 1,
-            IsClientAreaOnly = 1,
-        };
-        DwmUpdateThumbnailProperties(picture, ref properties);
+            var properties = new ThumbnailProperties
+            {
+                Flags = ThumbnailDestination | ThumbnailSource | ThumbnailOpacity | ThumbnailVisible | ThumbnailClientAreaOnly,
+                Destination = new Bounds { Left = Across(source.Left), Top = Down(source.Top), Right = Across(source.Right), Bottom = Down(source.Bottom) },
+                Source = source,
+                Opacity = byte.MaxValue,
+                IsVisible = 1,
+                IsClientAreaOnly = 1,
+            };
+            DwmUpdateThumbnailProperties(thumbnail, ref properties);
+        }
     }
 
     /// <summary>
@@ -226,12 +285,20 @@ internal sealed unsafe partial class OwnedWindows
     /// <summary>Once the phone is over its place again, unless the page lent it out again since.</summary>
     private void HidePicture()
     {
-        if (picture == 0 || isLent)
+        if (!isLent)
         {
-            return;
+            ForgetPicture();
         }
-        DwmUnregisterThumbnail(picture);
-        picture = 0;
+    }
+
+    private void ForgetPicture()
+    {
+        foreach (var (thumbnail, _) in picture)
+        {
+            DwmUnregisterThumbnail(thumbnail);
+        }
+        picture.Clear();
+        pictured = 0;
     }
 
     /// <summary>In pixels.</summary>
@@ -251,6 +318,17 @@ internal sealed unsafe partial class OwnedWindows
         public int Top;
         public int Right;
         public int Bottom;
+    }
+
+    /// <summary>RGNDATAHEADER, followed by the rectangles.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RegionHeader
+    {
+        public uint Size;
+        public uint Kind;
+        public uint Count;
+        public uint Length;
+        public Bounds Bounds;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -317,6 +395,23 @@ internal sealed unsafe partial class OwnedWindows
 
     [LibraryImport("user32.dll", EntryPoint = "RegisterWindowMessageW", StringMarshalling = StringMarshalling.Utf16)]
     private static partial uint RegisterWindowMessage(string name);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetClientRect(nint window, out Bounds bounds);
+
+    [LibraryImport("user32.dll")]
+    private static partial int GetWindowRgn(nint window, nint region);
+
+    [LibraryImport("gdi32.dll")]
+    private static partial nint CreateRectRgn(int left, int top, int right, int bottom);
+
+    [LibraryImport("gdi32.dll")]
+    private static partial uint GetRegionData(nint region, uint length, byte* data);
+
+    [LibraryImport("gdi32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool DeleteObject(nint handle);
 
     [LibraryImport("dwmapi.dll")]
     private static partial int DwmRegisterThumbnail(nint destination, nint source, out nint thumbnail);
