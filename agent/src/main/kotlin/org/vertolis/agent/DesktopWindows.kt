@@ -60,6 +60,7 @@ class DesktopWindows(private val context: Context) {
     private var organizer = Organizer()
 
     /** The display that shows the whole phone, if any. */
+    @Volatile
     private var phone: Int? = null
 
     /** Whether the whole phone shows the navigation buttons of Android. */
@@ -189,6 +190,8 @@ class DesktopWindows(private val context: Context) {
             Thread.sleep(STILL_POLL_MS)
         }
     }
+
+    fun showsPhone(display: Int) = phone == display
 
     /** Back to a single app on each display. The home screen comes first, so that no app opens a window. */
     fun hidePhone() {

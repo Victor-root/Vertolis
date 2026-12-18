@@ -13,7 +13,7 @@ import kotlin.math.hypot
  * The mouse of the desktop. Apps see a real one, so text is selected as on a computer, until it drags
  * something: most apps only scroll under a finger.
  */
-class Pointer(private val context: Context) {
+class Pointer(private val context: Context, private val back: BackGuard) {
 
     private class State {
         var keys = 0
@@ -124,7 +124,7 @@ class Pointer(private val context: Context) {
 
     private fun goBack(display: Int) {
         Probe.acted("back")
-        Input.press(display, KeyEvent.KEYCODE_BACK)
+        back.goBack(display)
     }
 
     private fun send(
