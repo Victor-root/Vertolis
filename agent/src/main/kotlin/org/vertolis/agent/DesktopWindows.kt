@@ -171,8 +171,10 @@ class DesktopWindows(private val context: Context) {
                 )
             }
         }
-        useDensity(display, density)
+        // The size first: the home screen chooses its grid again when the density changes, and would keep the
+        // grid of the previous size if the density came first.
         WindowManagerGlobal.getWindowManagerService().setForcedDisplaySize(display, width, height)
+        useDensity(display, density)
         // Android would put the picture in the middle.
         placeDisplay(display, false, (width - screen.physicalWidth) / 2, (height - screen.physicalHeight) / 2)
         // The desktop shows the phone again once the apps that start again for it, such as the home screen,
