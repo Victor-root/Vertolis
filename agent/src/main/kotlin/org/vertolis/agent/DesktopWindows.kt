@@ -28,7 +28,6 @@ import android.window.DisplayAreaInfo
 import android.window.DisplayAreaOrganizer
 import android.window.WindowContainerToken
 import android.window.WindowContainerTransaction
-import android.window.WindowContainerTransactionCallback
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
@@ -303,7 +302,7 @@ class DesktopWindows(private val context: Context) {
         SET_COLOR.invoke(transaction, layer, floatArrayOf(color.red(), color.green(), color.blue()))
     }
 
-    /** Android keeps the previous picture until every window of the area has drawn itself at the new size. */
+    /** Returns once the apps of the area have drawn themselves at the new size. */
     private fun applySize(display: Int, done: () -> Unit = {}) {
         val area = areas[display]
         val size = sizes[display]
@@ -317,24 +316,21 @@ class DesktopWindows(private val context: Context) {
             .setBounds(area, Rect(0, 0, size.width, size.height))
             .setSmallestScreenWidthDp(area, smallestWidth)
         // The home screen behind would take its time to draw what nobody sees.
-        if (visibleApps().isEmpty()) {
+        val apps = visibleApps().mapNotNull { it.topActivity?.packageName }
+        if (apps.isEmpty()) {
             organizer.applyTransaction(change)
             return done()
         }
-        afterDrawing(change, done)
-    }
-
-    /** Applies the change once every window concerned has drawn itself with it. */
-    private fun afterDrawing(change: WindowContainerTransaction, done: () -> Unit) {
-        organizer.applySyncTransaction(
-            change,
-            object : WindowContainerTransactionCallback() {
-                override fun onTransactionReady(id: Int, transaction: SurfaceControl.Transaction) {
-                    transaction.apply()
-                    done()
-                }
-            },
-        )
+        // Not with a sync of the area: the bar of the home screen may never get a buffer for it, and
+        // Android then keeps the old picture until it gives up, five seconds later. A transition lets the
+        // shell, which organizes the tasks, resize them with the area.
+        val painters = apps + SYSTEM_UI
+        val before = images(painters)
+        organizer.startNewTransition(TRANSIT_CHANGE, change)
+        Thread {
+            waitForStillPicture(painters, before)
+            done()
+        }.start()
     }
 
     private fun scheduleReport() {
@@ -413,6 +409,8 @@ class DesktopWindows(private val context: Context) {
         const val STILL_POLL_MS = 80L
         const val STILL_TIMEOUT_MS = 1500L
         const val SYSTEM_UI = "com.android.systemui"
+        /** WindowManager.TRANSIT_CHANGE, which the SDK hides. */
+        const val TRANSIT_CHANGE = 6
         const val MAX_TASKS = 100
 
         val PORTRAIT = setOf(
