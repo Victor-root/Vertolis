@@ -1,6 +1,5 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -19,7 +18,7 @@ internal sealed partial class PhoneScreen
 {
     /// <summary>The surface shows Android in a square of this side, whatever the size of its pictures.</summary>
     private const double SurfaceSide = 1000;
-    private const nuint SubclassId = 2;
+    private const nuint SubclassId = 1;
     private const uint KeyDown = 0x0100;
     private const uint KeyUp = 0x0101;
     private const uint SystemKeyDown = 0x0104;
@@ -97,12 +96,11 @@ internal sealed partial class PhoneScreen
     }
 
     /// <summary>Shows the phone that the background program sends to the window.</summary>
-    public static unsafe PhoneScreen Follow(nint window, ContentControl phone, SwapChainPanel surface)
+    public static unsafe void Follow(nint window, ContentControl phone, SwapChainPanel surface)
     {
         var screen = new PhoneScreen(phone, surface);
         // The main window lives as long as the program, and the phone too.
         SetWindowSubclass(window, &Procedure, SubclassId, GCHandle.ToIntPtr(GCHandle.Alloc(screen)));
-        return screen;
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
