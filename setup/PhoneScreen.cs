@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using Windows.ApplicationModel.DataTransfer;
+using Windows.Foundation;
 using Windows.System;
 
 namespace Vertolis.Setup;
@@ -54,10 +55,14 @@ internal sealed partial class PhoneScreen
     private static readonly uint PhoneMessage = RegisterWindowMessage("Vertolis.Phone");
 
     private readonly ContentControl phone;
-    /// <summary>The black of a screen turned off, over Android, which fades in and out.</summary>
-    private readonly UIElement veil;
-    private readonly SwapChainPanel surface;
-    private readonly ScaleTransform scale = new();
+    /// <summary>The black of a screen turned off, over Android, which fades in and out. Its corners are the ones of the screen.</summary>
+    private readonly Border veil;
+    /// <summary>Android, without the top and bottom corners of the screen.</summary>
+    private readonly SwapChainPanel across;
+    /// <summary>Android, without the left and right corners of the screen.</summary>
+    private readonly SwapChainPanel down;
+    private readonly ScaleTransform acrossScale = new();
+    private readonly ScaleTransform downScale = new();
     /// <summary>The window of the engine, which takes the keys, while the phone shows.</summary>
     private nint engine;
     /// <summary>Owned by this program.</summary>
@@ -69,17 +74,16 @@ internal sealed partial class PhoneScreen
     /// <summary>Ends when the phone starts to show again.</summary>
     private TaskCompletionSource showing = new();
 
-    private PhoneScreen(ContentControl phone, UIElement veil, SwapChainPanel surface)
+    private PhoneScreen(ContentControl phone, Border veil, SwapChainPanel across, SwapChainPanel down)
     {
         this.phone = phone;
         this.veil = veil;
-        this.surface = surface;
-        surface.RenderTransform = scale;
-        phone.SizeChanged += (_, args) =>
-        {
-            scale.ScaleX = args.NewSize.Width / SurfaceSide;
-            scale.ScaleY = args.NewSize.Height / SurfaceSide;
-        };
+        this.across = across;
+        this.down = down;
+        across.RenderTransform = acrossScale;
+        down.RenderTransform = downScale;
+        phone.SizeChanged += (_, _) => Fit();
+        veil.RegisterPropertyChangedCallback(Border.CornerRadiusProperty, (_, _) => Fit());
         phone.PointerPressed += OnPointer;
         phone.PointerMoved += OnPointer;
         phone.PointerReleased += OnPointer;
@@ -109,9 +113,9 @@ internal sealed partial class PhoneScreen
     }
 
     /// <summary>Shows the phone that the background program sends to the window.</summary>
-    public static unsafe PhoneScreen Follow(nint window, ContentControl phone, UIElement veil, SwapChainPanel surface)
+    public static unsafe PhoneScreen Follow(nint window, ContentControl phone, Border veil, SwapChainPanel across, SwapChainPanel down)
     {
-        var screen = new PhoneScreen(phone, veil, surface);
+        var screen = new PhoneScreen(phone, veil, across, down);
         // The main window lives as long as the program, and the phone too.
         SetWindowSubclass(window, &Procedure, SubclassId, GCHandle.ToIntPtr(GCHandle.Alloc(screen)));
         return screen;
@@ -188,12 +192,15 @@ internal sealed partial class PhoneScreen
     {
         if (newSurface != 0)
         {
-            nint unknown = ((WinRT.IWinRTObject)surface).NativeObject.ThisPtr;
-            if (Marshal.QueryInterface(unknown, in PanelWithHandle, out var panel) == 0)
+            foreach (var surface in (ReadOnlySpan<SwapChainPanel>)[across, down])
             {
-                var setHandle = (delegate* unmanaged[Stdcall]<nint, nint, int>)(*(nint**)panel)[SetSwapChainHandleSlot];
-                setHandle(panel, newSurface);
-                Marshal.Release(panel);
+                nint unknown = ((WinRT.IWinRTObject)surface).NativeObject.ThisPtr;
+                if (Marshal.QueryInterface(unknown, in PanelWithHandle, out var panel) == 0)
+                {
+                    var setHandle = (delegate* unmanaged[Stdcall]<nint, nint, int>)(*(nint**)panel)[SetSwapChainHandleSlot];
+                    setHandle(panel, newSurface);
+                    Marshal.Release(panel);
+                }
             }
             if (surfaceHandle != 0)
             {
@@ -203,6 +210,31 @@ internal sealed partial class PhoneScreen
         }
         this.engine = engine;
         _ = FadeAsync(engine != 0);
+    }
+
+    /// <summary>
+    /// Scales Android to the screen, twice, each time without some of the corners that the rounded corners of
+    /// the screen leave out. However these corners are cut, Windows shows Android in them through the backdrop
+    /// of the window, where the device under the screen is transparent. The device shows there instead.
+    /// </summary>
+    private void Fit()
+    {
+        var (width, height) = (phone.ActualWidth, phone.ActualHeight);
+        if (width == 0 || height == 0)
+        {
+            return;
+        }
+        // The largest square in a corner that its rounding leaves out.
+        var corner = veil.CornerRadius.TopLeft * (1 - Math.Sqrt(0.5));
+        var (left, top) = (corner * SurfaceSide / width, corner * SurfaceSide / height);
+        foreach (var scale in (ReadOnlySpan<ScaleTransform>)[acrossScale, downScale])
+        {
+            (scale.ScaleX, scale.ScaleY) = (width / SurfaceSide, height / SurfaceSide);
+        }
+        across.Clip = new RectangleGeometry { Rect = new Rect(0, top, SurfaceSide, SurfaceSide - 2 * top) };
+        down.Clip = new RectangleGeometry { Rect = new Rect(left, 0, SurfaceSide - 2 * left, SurfaceSide) };
+        // Square corners need Android once.
+        down.Visibility = corner > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// <summary>In pixels of the screen of the phone.</summary>

@@ -144,7 +144,7 @@ internal sealed partial class AndroidPage : Page
     public void ShowIn(nint window)
     {
         host = window;
-        phoneScreen = PhoneScreen.Follow(window, Phone, PhoneVeil, PhoneSurface);
+        phoneScreen = PhoneScreen.Follow(window, Phone, PhoneVeil, PhoneAcross, PhoneDown);
     }
 
     /// <summary>Until the background program knows where the screen is, so that Android opens there.</summary>
@@ -530,7 +530,7 @@ internal sealed partial class AndroidPage : Page
         hasDrawnCorners = radius > 0;
         Device.Padding = new Thickness(bezel);
         Device.CornerRadius = new CornerRadius(radius + bezel + Device.BorderThickness.Left);
-        Display.CornerRadius = WallpaperFrame.CornerRadius = new CornerRadius(radius);
+        Display.CornerRadius = WallpaperFrame.CornerRadius = PhoneVeil.CornerRadius = new CornerRadius(radius);
         Clock.Visibility = height < SmallSide - 40 ? Visibility.Collapsed : Visibility.Visible;
 
         // The drawing has its camera and its keys only upright.
@@ -568,7 +568,7 @@ internal sealed partial class AndroidPage : Page
         Device.Translation = default;
         PowerKey.Visibility = VolumeKey.Visibility = BezelCamera.Visibility = Visibility.Collapsed;
         var radius = official.Radius * scale;
-        Device.CornerRadius = Display.CornerRadius = WallpaperFrame.CornerRadius = new CornerRadius(radius);
+        Device.CornerRadius = Display.CornerRadius = WallpaperFrame.CornerRadius = PhoneVeil.CornerRadius = new CornerRadius(radius);
         var (width, height) = (official.Screen.Width * scale, official.Screen.Height * scale);
         Clock.Visibility = height < SmallSide - 40 ? Visibility.Collapsed : Visibility.Visible;
         ResizeScreen(width, height, atOnce);
