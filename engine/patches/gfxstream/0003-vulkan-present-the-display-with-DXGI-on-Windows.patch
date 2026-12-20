@@ -21,39 +21,46 @@ and animates with that window in the same frames, which a window laid
 over another one cannot do. The surface shows the picture in a square
 of 1000 by 1000 units whatever its size, which the other program scales
 to the place of the display.
+
+gfxstream_backend_set_cut_corners() leaves the corners of the composition
+surface transparent: the other program rounds them, and Windows would
+show the picture there under its window however that program cuts them.
 ---
- host/frame_buffer.cpp                         |  28 +
- host/frame_buffer.h                           |   3 +
- .../virtio-gpu-gfxstream-renderer-unstable.h  |   8 +
- host/virtio_gpu_frontend.cpp                  |   5 +
- host/virtio_gpu_frontend.h                    |   1 +
- host/virtio_gpu_gfxstream_renderer.cpp        |   4 +
+ host/frame_buffer.cpp                         |  43 ++
+ host/frame_buffer.h                           |   6 +
+ .../virtio-gpu-gfxstream-renderer-unstable.h  |  13 +
+ host/virtio_gpu_frontend.cpp                  |  11 +
+ host/virtio_gpu_frontend.h                    |   2 +
+ host/virtio_gpu_gfxstream_renderer.cpp        |   9 +
  host/vulkan/CMakeLists.txt                    |   4 +
  host/vulkan/display_surface_vk.cpp            |   6 +-
  host/vulkan/display_surface_vk.h              |   5 +-
- host/vulkan/display_vk.cpp                    | 184 +++++-
- host/vulkan/display_vk.h                      |  20 +
- host/vulkan/dxgi_target_vk.cpp                | 601 ++++++++++++++++++
- host/vulkan/dxgi_target_vk.h                  | 135 ++++
- 13 files changed, 966 insertions(+), 38 deletions(-)
+ host/vulkan/display_vk.cpp                    | 185 +++++-
+ host/vulkan/display_vk.h                      |  24 +
+ host/vulkan/dxgi_target_vk.cpp                | 621 ++++++++++++++++++
+ host/vulkan/dxgi_target_vk.h                  | 136 ++++
+ 13 files changed, 1027 insertions(+), 38 deletions(-)
  create mode 100644 host/vulkan/dxgi_target_vk.cpp
  create mode 100644 host/vulkan/dxgi_target_vk.h
 
 diff --git a/host/frame_buffer.cpp b/host/frame_buffer.cpp
-index bb99d3d..ae9f206 100644
+index bb99d3d..46daaef 100644
 --- a/host/frame_buffer.cpp
 +++ b/host/frame_buffer.cpp
-@@ -514,6 +514,9 @@ class FrameBuffer::Impl : public gfxstream::base::EventNotificationSupport<Frame
+@@ -514,6 +514,12 @@ class FrameBuffer::Impl : public gfxstream::base::EventNotificationSupport<Frame
      // the newest.
      void setDisplayFrozen(bool frozen);
  
 +    // See gfxstream_backend_set_composing().
 +    void* setComposing(bool composing);
 +
++    // See gfxstream_backend_set_cut_corners().
++    void setCutCorners(uint32_t pixels);
++
      hwc_rect_t getDisplayFrame() const override {
          std::lock_guard<std::mutex> lock(m_displayFrameMutex);
          return m_displayFrame;
-@@ -3328,6 +3331,29 @@ Renderer::FlushReadPixelPipeline FrameBuffer::Impl::getFlushReadPixelPipeline()
+@@ -3328,6 +3334,39 @@ Renderer::FlushReadPixelPipeline FrameBuffer::Impl::getFlushReadPixelPipeline()
      return sFrameBuffer_FlushReadPixelPipeline;
  }
  
@@ -80,37 +87,52 @@ index bb99d3d..ae9f206 100644
 +#endif
 +}
 +
++void FrameBuffer::Impl::setCutCorners(uint32_t pixels) {
++#ifdef _WIN32
++    if (m_displayVk) {
++        m_displayVk->setCutCorners(pixels);
++        // The picture shown may not change before long.
++        repost();
++    }
++#endif
++}
++
  void FrameBuffer::Impl::setDisplayFrozen(bool frozen) {
      if (frozen) {
          ColorBufferPtr shown;
-@@ -5465,6 +5491,8 @@ void FrameBuffer::setDisplayFrame(const hwc_rect_t& frame) { mImpl->setDisplayFr
+@@ -5465,6 +5504,10 @@ void FrameBuffer::setDisplayFrame(const hwc_rect_t& frame) { mImpl->setDisplayFr
  
  void FrameBuffer::setDisplayFrozen(bool frozen) { mImpl->setDisplayFrozen(frozen); }
  
 +void* FrameBuffer::setComposing(bool composing) { return mImpl->setComposing(composing); }
 +
++void FrameBuffer::setCutCorners(uint32_t pixels) { mImpl->setCutCorners(pixels); }
++
  void FrameBuffer::lockContextStructureRead() { mImpl->lockContextStructureRead(); }
  
  void FrameBuffer::unlockContextStructureRead() { mImpl->unlockContextStructureRead(); }
 diff --git a/host/frame_buffer.h b/host/frame_buffer.h
-index 36ea95f..59a390a 100644
+index 36ea95f..4563a75 100644
 --- a/host/frame_buffer.h
 +++ b/host/frame_buffer.h
-@@ -316,6 +316,9 @@ class FrameBuffer : public gfxstream::base::EventNotificationSupport<FrameBuffer
+@@ -316,6 +316,12 @@ class FrameBuffer : public gfxstream::base::EventNotificationSupport<FrameBuffer
      // See gfxstream_backend_set_display_frozen().
      void setDisplayFrozen(bool frozen);
  
 +    // See gfxstream_backend_set_composing().
 +    void* setComposing(bool composing);
 +
++    // See gfxstream_backend_set_cut_corners().
++    void setCutCorners(uint32_t pixels);
++
      void lockContextStructureRead();
      void unlockContextStructureRead();
  
 diff --git a/host/include/gfxstream/virtio-gpu-gfxstream-renderer-unstable.h b/host/include/gfxstream/virtio-gpu-gfxstream-renderer-unstable.h
-index d3e7fd1..32b3ded 100644
+index d3e7fd1..00a0162 100644
 --- a/host/include/gfxstream/virtio-gpu-gfxstream-renderer-unstable.h
 +++ b/host/include/gfxstream/virtio-gpu-gfxstream-renderer-unstable.h
-@@ -70,6 +70,14 @@ VG_EXPORT void gfxstream_backend_set_display_frame(int32_t x, int32_t y, int32_t
+@@ -70,6 +70,19 @@ VG_EXPORT void gfxstream_backend_set_display_frame(int32_t x, int32_t y, int32_t
  // and the new frames wait. Unfrozen, it shows the newest. The guest then lays itself out anew unseen.
  VG_EXPORT void gfxstream_backend_set_display_frozen(int frozen);
  
@@ -122,14 +144,19 @@ index d3e7fd1..32b3ded 100644
 +// when drawing in the window, or when no such surface can be made.
 +VG_EXPORT void* gfxstream_backend_set_composing(int composing);
 +
++// On Windows, leaves out of the composition surface a square of this side, in pixels of the pictures,
++// in each of their corners: the program that shows the surface rounds these corners, and Windows would
++// show what they leave out under its window, however it cuts them. 0 leaves out nothing.
++VG_EXPORT void gfxstream_backend_set_cut_corners(int pixels);
++
  VG_EXPORT void gfxstream_backend_set_screen_mask(int width, int height, const uint8_t* rgbaData);
  
  VG_EXPORT void gfxstream_backend_set_screen_background(int width, int height,
 diff --git a/host/virtio_gpu_frontend.cpp b/host/virtio_gpu_frontend.cpp
-index 3215e96..f44ee70 100644
+index 3215e96..53ec183 100644
 --- a/host/virtio_gpu_frontend.cpp
 +++ b/host/virtio_gpu_frontend.cpp
-@@ -1022,6 +1022,11 @@ void VirtioGpuFrontend::setDisplayFrame(int32_t x, int32_t y, int32_t width, int
+@@ -1022,6 +1022,17 @@ void VirtioGpuFrontend::setDisplayFrame(int32_t x, int32_t y, int32_t width, int
      }
  }
  
@@ -138,31 +165,50 @@ index 3215e96..f44ee70 100644
 +    return fb ? fb->setComposing(composing) : nullptr;
 +}
 +
++void VirtioGpuFrontend::setCutCorners(uint32_t pixels) {
++    if (auto* fb = FrameBuffer::getFB()) {
++        fb->setCutCorners(pixels);
++    }
++}
++
  void VirtioGpuFrontend::setDisplayFrozen(bool frozen) {
      if (auto* fb = FrameBuffer::getFB()) {
          fb->setDisplayFrozen(frozen);
 diff --git a/host/virtio_gpu_frontend.h b/host/virtio_gpu_frontend.h
-index 71edb89..edaa9ba 100644
+index 71edb89..d0331b3 100644
 --- a/host/virtio_gpu_frontend.h
 +++ b/host/virtio_gpu_frontend.h
-@@ -114,6 +114,7 @@ class VirtioGpuFrontend {
+@@ -114,6 +114,8 @@ class VirtioGpuFrontend {
  
      void setDisplayFrame(int32_t x, int32_t y, int32_t width, int32_t height);
      void setDisplayFrozen(bool frozen);
 +    void* setComposing(bool composing);
++    void setCutCorners(uint32_t pixels);
  
      void setScreenMask(int width, int height, const uint8_t* rgbaData);
      void setScreenBackground(int width, int height, const uint8_t* rgbaData);
 diff --git a/host/virtio_gpu_gfxstream_renderer.cpp b/host/virtio_gpu_gfxstream_renderer.cpp
-index dbbeaa0..c91b644 100644
+index dbbeaa0..fb5ecba 100644
 --- a/host/virtio_gpu_gfxstream_renderer.cpp
 +++ b/host/virtio_gpu_gfxstream_renderer.cpp
-@@ -924,6 +924,10 @@ VG_EXPORT void gfxstream_backend_set_display_frozen(int frozen) {
+@@ -17,6 +17,7 @@ extern "C" {
+ #include "gfxstream/virtio-gpu-gfxstream-renderer.h"
+ }  // extern "C"
+ 
++#include <algorithm>
+ #include <cstdint>
+ #include <optional>
+ #include <string_view>
+@@ -924,6 +925,14 @@ VG_EXPORT void gfxstream_backend_set_display_frozen(int frozen) {
      sFrontend()->setDisplayFrozen(frozen != 0);
  }
  
 +VG_EXPORT void* gfxstream_backend_set_composing(int composing) {
 +    return sFrontend()->setComposing(composing != 0);
++}
++
++VG_EXPORT void gfxstream_backend_set_cut_corners(int pixels) {
++    sFrontend()->setCutCorners(static_cast<uint32_t>(std::max(pixels, 0)));
 +}
 +
  VG_EXPORT void stream_renderer_teardown() {
@@ -233,7 +279,7 @@ index 5fabf7e..c143de0 100644
  
  }  // namespace vk
 diff --git a/host/vulkan/display_vk.cpp b/host/vulkan/display_vk.cpp
-index 74b5b89..36a0860 100644
+index 74b5b89..4cb218a 100644
 --- a/host/vulkan/display_vk.cpp
 +++ b/host/vulkan/display_vk.cpp
 @@ -150,7 +150,13 @@ void DisplayVk::bindToSurfaceImpl(DisplaySurface* surface) { m_needToRecreateSwa
@@ -484,14 +530,15 @@ index 74b5b89..36a0860 100644
                                 .pSignalSemaphores = &postCompleteSemaphore};
      {
          gfxstream::base::AutoLock lock(*m_compositorVkQueueLock);
-@@ -877,6 +982,17 @@ DisplayVk::PostResult DisplayVk::postImpl(const Post& postCmd) {
+@@ -877,6 +982,18 @@ DisplayVk::PostResult DisplayVk::postImpl(const Post& postCmd) {
          }).share();
      m_postResourceFutures[imageIndex] = postResourceFuture;
  
 +#ifdef _WIN32
 +    if (m_target) {
 +        postResourceFuture.wait();
-+        if (!m_target->present(imageIndex)) {
++        const uint32_t cutCorners = m_target == m_composition.get() ? m_cutCorners.load() : 0;
++        if (!m_target->present(imageIndex, cutCorners)) {
 +            return PostResult{false, std::shared_future<void>()};
 +        }
 +        return PostResult{true, std::async(std::launch::deferred, [postResourceFuture] {
@@ -502,7 +549,7 @@ index 74b5b89..36a0860 100644
      auto swapChain = m_swapChainStateVk->getSwapChain();
      VkPresentInfoKHR presentInfo = {.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
                                      .waitSemaphoreCount = 1,
-@@ -956,12 +1072,12 @@ bool DisplayVk::canPost(const VkImageCreateInfo& postImageCi) {
+@@ -956,12 +1073,12 @@ bool DisplayVk::canPost(const VkImageCreateInfo& postImageCi) {
          return false;
      }
  
@@ -518,10 +565,18 @@ index 74b5b89..36a0860 100644
                  "The format(%s) doesn't match with the format of the presentable image(%s): either "
                  "of the formats is a signed integer VkFormat, but the other is not.",
 diff --git a/host/vulkan/display_vk.h b/host/vulkan/display_vk.h
-index d902dab..1460609 100644
+index d902dab..d9d1a92 100644
 --- a/host/vulkan/display_vk.h
 +++ b/host/vulkan/display_vk.h
-@@ -27,6 +27,7 @@
+@@ -15,6 +15,7 @@
+ #ifndef DISPLAY_VK_H
+ #define DISPLAY_VK_H
+ 
++#include <atomic>
+ #include <deque>
+ #include <functional>
+ #include <future>
+@@ -27,6 +28,7 @@
  #include "compositor_vk.h"
  #include "debug_utils_helper.h"
  #include "display_surface_vk.h"
@@ -529,7 +584,7 @@ index d902dab..1460609 100644
  #include "gfxstream/host/display.h"
  #include "gfxstream/host/hwc2.h"
  #include "gfxstream/synchronization/Lock.h"
-@@ -74,6 +75,13 @@ class DisplayVk : public Display {
+@@ -74,6 +76,15 @@ class DisplayVk : public Display {
      void drainQueues();
      void clear();
  
@@ -538,12 +593,14 @@ index d902dab..1460609 100644
 +    // Returns the handle of the composition surface, null if there is none. The post worker must
 +    // be blocked.
 +    HANDLE setComposing(bool composing);
++    // See gfxstream_backend_set_cut_corners().
++    void setCutCorners(uint32_t pixels) { m_cutCorners = pixels; }
 +#endif
 +
     protected:
      void bindToSurfaceImpl(DisplaySurface* surface) override;
      void surfaceUpdated(DisplaySurface* surface) override;
-@@ -154,6 +162,18 @@ class DisplayVk : public Display {
+@@ -154,6 +165,19 @@ class DisplayVk : public Display {
  
      std::unique_ptr<SwapChainStateVk> m_swapChainStateVk;
      bool m_needToRecreateSwapChain = true;
@@ -552,6 +609,7 @@ index d902dab..1460609 100644
 +    // Kept once created: the program that shows it holds its handle.
 +    std::unique_ptr<DxgiTargetVk> m_composition;
 +    bool m_composing = false;
++    std::atomic<uint32_t> m_cutCorners = 0;
 +    // For the window of the bound surface.
 +    std::unique_ptr<DxgiTargetVk> m_windowTarget;
 +    // One of the above, or none while the swapchain of Vulkan presents.
@@ -564,10 +622,10 @@ index d902dab..1460609 100644
  };
 diff --git a/host/vulkan/dxgi_target_vk.cpp b/host/vulkan/dxgi_target_vk.cpp
 new file mode 100644
-index 0000000..b904de7
+index 0000000..3792340
 --- /dev/null
 +++ b/host/vulkan/dxgi_target_vk.cpp
-@@ -0,0 +1,601 @@
+@@ -0,0 +1,621 @@
 +// Copyright 2026 The Android Open Source Project
 +//
 +// Licensed under the Apache License, Version 2.0 (the "License");
@@ -676,15 +734,19 @@ index 0000000..b904de7
 +    // copies the pictures from the memory of the computer.
 +    ComPtr<IDXGIAdapter1> adapter = adapterOf(m_vk, m_physicalDevice);
 +    const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
++    ComPtr<ID3D11DeviceContext> context;
 +    HRESULT result = D3D11CreateDevice(
 +        adapter.Get(), adapter ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE, nullptr,
 +        D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels, ARRAYSIZE(levels), D3D11_SDK_VERSION,
-+        &m_d3dDevice, nullptr, &m_d3dContext);
++        &m_d3dDevice, nullptr, &context);
 +    if (FAILED(result)) {
 +        result = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr,
 +                                   D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels, ARRAYSIZE(levels),
-+                                   D3D11_SDK_VERSION, &m_d3dDevice, nullptr, &m_d3dContext);
++                                   D3D11_SDK_VERSION, &m_d3dDevice, nullptr, &context);
 +        adapter.Reset();
++    }
++    if (SUCCEEDED(result)) {
++        result = context.As(&m_d3dContext);
 +    }
 +    if (FAILED(result)) {
 +        GFXSTREAM_ERROR("Failed to create a D3D11 device for the composition surface: %lx.",
@@ -716,7 +778,8 @@ index 0000000..b904de7
 +        .BufferCount = kSwapChainBufferCount,
 +        .Scaling = DXGI_SCALING_STRETCH,
 +        .SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
-+        .AlphaMode = DXGI_ALPHA_MODE_IGNORE,
++        // The corners left out of a composition surface are transparent.
++        .AlphaMode = m_window ? DXGI_ALPHA_MODE_IGNORE : DXGI_ALPHA_MODE_PREMULTIPLIED,
 +    };
 +    ComPtr<IDXGISwapChain1> swapChain;
 +    if (m_window) {
@@ -1120,7 +1183,7 @@ index 0000000..b904de7
 +                              VK_PIPELINE_STAGE_HOST_BIT, 0, 0, nullptr, 1, &toHost, 0, nullptr);
 +}
 +
-+bool DxgiTargetVk::present(uint32_t index) {
++bool DxgiTargetVk::present(uint32_t index, uint32_t cutCorners) {
 +    Image& image = m_images[index];
 +    ComPtr<ID3D11Texture2D> buffer;
 +    if (FAILED(m_swapChain->GetBuffer(0, IID_PPV_ARGS(&buffer)))) {
@@ -1143,6 +1206,21 @@ index 0000000..b904de7
 +    }
 +    m_d3dContext->End(image.copied.Get());
 +    image.isCopying = true;
++    const LONG side = static_cast<LONG>(
++        std::min({cutCorners, m_extent.width / 2, m_extent.height / 2}));
++    ComPtr<ID3D11RenderTargetView> target;
++    if (side > 0 && SUCCEEDED(m_d3dDevice->CreateRenderTargetView(buffer.Get(), nullptr, &target))) {
++        const LONG width = static_cast<LONG>(m_extent.width);
++        const LONG height = static_cast<LONG>(m_extent.height);
++        const D3D11_RECT corners[] = {
++            {0, 0, side, side},
++            {width - side, 0, width, side},
++            {0, height - side, side, height},
++            {width - side, height - side, width, height},
++        };
++        const float transparent[4] = {};
++        m_d3dContext->ClearView(target.Get(), transparent, corners, ARRAYSIZE(corners));
++    }
 +
 +    if (FAILED(m_swapChain->SetSourceSize(m_extent.width, m_extent.height))) {
 +        return false;
@@ -1171,10 +1249,10 @@ index 0000000..b904de7
 +#endif  // _WIN32
 diff --git a/host/vulkan/dxgi_target_vk.h b/host/vulkan/dxgi_target_vk.h
 new file mode 100644
-index 0000000..26f63eb
+index 0000000..f15fef2
 --- /dev/null
 +++ b/host/vulkan/dxgi_target_vk.h
-@@ -0,0 +1,135 @@
+@@ -0,0 +1,136 @@
 +// Copyright 2026 The Android Open Source Project
 +//
 +// Licensed under the Apache License, Version 2.0 (the "License");
@@ -1193,7 +1271,7 @@ index 0000000..26f63eb
 +
 +#ifdef _WIN32
 +
-+#include <d3d11.h>
++#include <d3d11_1.h>
 +#include <dxgi1_3.h>
 +#include <wrl/client.h>
 +
@@ -1251,8 +1329,9 @@ index 0000000..26f63eb
 +    // Ends the drawing of an image, which then is in `layout` after `stage` wrote it with `access`.
 +    void recordRelease(VkCommandBuffer commandBuffer, uint32_t index, VkImageLayout layout,
 +                       VkPipelineStageFlags stage, VkAccessFlags access);
-+    // Shows an image once the commands that drew it completed.
-+    bool present(uint32_t index);
++    // Shows an image once the commands that drew it completed, leaving transparent a square of
++    // `cutCorners` pixels in each of its corners.
++    bool present(uint32_t index, uint32_t cutCorners);
 +
 +   private:
 +    struct Image {
@@ -1292,7 +1371,7 @@ index 0000000..26f63eb
 +    DebugUtilsHelper m_debugUtils;
 +
 +    Microsoft::WRL::ComPtr<ID3D11Device> m_d3dDevice;
-+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> m_d3dContext;
++    Microsoft::WRL::ComPtr<ID3D11DeviceContext1> m_d3dContext;
 +    Microsoft::WRL::ComPtr<IDXGISwapChain2> m_swapChain;
 +    const HWND m_window;
 +    HANDLE m_surfaceHandle = nullptr;

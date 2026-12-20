@@ -37,6 +37,9 @@ pub struct Home {
     pub screen: Size,
     /// What Android draws over its screen, the device around it being drawn by the page.
     pub cover: Option<Cover>,
+    /// The side, in pixels, of the squares in the corners of the screen that its rounded corners leave
+    /// out. Windows would show the phone there under the page, however the page cuts them.
+    pub corners: u32,
 }
 
 /// The corners and the camera of the device, as a picture of the assets of the agent, or as corners of a

@@ -144,7 +144,7 @@ internal sealed partial class AndroidPage : Page
     public void ShowIn(nint window)
     {
         host = window;
-        phoneScreen = PhoneScreen.Follow(window, Phone, PhoneVeil, PhoneAcross, PhoneDown);
+        phoneScreen = PhoneScreen.Follow(window, Phone, PhoneVeil, PhoneSurface);
     }
 
     /// <summary>Until the background program knows where the screen is, so that Android opens there.</summary>
@@ -329,6 +329,8 @@ internal sealed partial class AndroidPage : Page
                 ["width"] = (int)Math.Round(Display.ActualWidth * scale),
                 ["height"] = (int)Math.Round(Display.ActualHeight * scale),
             },
+            // The largest squares in the corners that their rounding leaves out.
+            ["corners"] = (int)Math.Floor(Display.CornerRadius.TopLeft * scale * (1 - Math.Sqrt(0.5))),
             ["cover"] = (cover, hasDrawnCorners) switch
             {
                 ({ } picture, _) => new JsonObject { ["picture"] = picture },
@@ -530,7 +532,7 @@ internal sealed partial class AndroidPage : Page
         hasDrawnCorners = radius > 0;
         Device.Padding = new Thickness(bezel);
         Device.CornerRadius = new CornerRadius(radius + bezel + Device.BorderThickness.Left);
-        Display.CornerRadius = WallpaperFrame.CornerRadius = PhoneVeil.CornerRadius = new CornerRadius(radius);
+        Display.CornerRadius = WallpaperFrame.CornerRadius = new CornerRadius(radius);
         Clock.Visibility = height < SmallSide - 40 ? Visibility.Collapsed : Visibility.Visible;
 
         // The drawing has its camera and its keys only upright.
@@ -568,7 +570,7 @@ internal sealed partial class AndroidPage : Page
         Device.Translation = default;
         PowerKey.Visibility = VolumeKey.Visibility = BezelCamera.Visibility = Visibility.Collapsed;
         var radius = official.Radius * scale;
-        Device.CornerRadius = Display.CornerRadius = WallpaperFrame.CornerRadius = PhoneVeil.CornerRadius = new CornerRadius(radius);
+        Device.CornerRadius = Display.CornerRadius = WallpaperFrame.CornerRadius = new CornerRadius(radius);
         var (width, height) = (official.Screen.Width * scale, official.Screen.Height * scale);
         Clock.Visibility = height < SmallSide - 40 ? Visibility.Collapsed : Visibility.Visible;
         ResizeScreen(width, height, atOnce);

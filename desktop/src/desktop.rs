@@ -99,6 +99,8 @@ const WM_SHOW_PART: u32 = WM_APP + 32;
 const WM_FREEZE: u32 = WM_APP + 33;
 /// With 1, the engine draws in a composition surface whose handle it returns, with 0 in the window.
 const WM_COMPOSE: u32 = WM_APP + 34;
+/// With the side of the squares that the composition surface leaves transparent in its corners.
+const WM_CUT_CORNERS: u32 = WM_APP + 35;
 /// With `WM_SHOW_PART`, the user may only resize the window to the proportions of the part.
 const KEEP_PROPORTIONS: usize = 1;
 // Sent by this program to its own window.
@@ -447,6 +449,19 @@ fn compose(engine: HWND, wanted: bool) -> Option<Surface> {
         )
     };
     Surface::new(engine, surface as isize).filter(|_| answered.0 != 0)
+}
+
+/// Has the engine leave out of its composition surface the corners that the page rounds.
+fn cut_corners(engine: HWND, home: &Home) {
+    // SAFETY: trivially safe
+    let _ = unsafe {
+        PostMessageW(
+            Some(engine),
+            WM_CUT_CORNERS,
+            WPARAM(home.corners as usize),
+            LPARAM(0),
+        )
+    };
 }
 
 thread_local! {
@@ -929,8 +944,8 @@ impl Windows {
     fn set_home(&mut self, home: Option<Home>) {
         let home = home.filter(Home::exists);
         let former = std::mem::replace(&mut self.home, home);
-        let window = self.home.as_ref().map(|home| home.window);
-        if former.as_ref().map(|home| home.window) != window {
+        let page = self.home.as_ref().map(|home| home.window);
+        if former.as_ref().map(|home| home.window) != page {
             self.follower = self
                 .home
                 .as_ref()
@@ -938,10 +953,20 @@ impl Windows {
         }
         let former_area = former.as_ref().map(home_area);
         let area = self.home.as_ref().map(home_area);
+        let corners = self.home.as_ref().map(|home| home.corners);
         for display in self.embedded() {
             // A page that comes back has nothing to show yet.
-            if self.displays[&display].given_to != window {
+            if self.displays[&display].given_to != page {
                 self.show_at_home(display);
+            } else if corners != former.as_ref().map(|home| home.corners)
+                && let Some(home) = &self.home
+                && let Some(entry) = self
+                    .displays
+                    .get(&display)
+                    .filter(|entry| entry.surface.is_some())
+                && let Some(engine) = entry.handle.map(window)
+            {
+                cut_corners(engine, home);
             }
             if let Some(area) = area.filter(|area| former_area != Some(*area)) {
                 let _ = self.events.send(Event::Resized { display, area });
@@ -994,6 +1019,9 @@ impl Windows {
             if entry.surface.is_none() {
                 log::error!("the engine cannot draw display {display} in the main window");
             }
+        }
+        if entry.surface.is_some() {
+            cut_corners(handle, home);
         }
         let surface = entry.surface.filter(|_| entry.given_to != Some(home.window));
         let shown = (entry.is_at_home() && !entry.veiled).then_some(handle);

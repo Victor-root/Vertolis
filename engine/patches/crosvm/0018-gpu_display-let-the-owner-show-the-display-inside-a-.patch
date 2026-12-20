@@ -12,32 +12,37 @@ passes on the keys that the owner sends to it.
 The sub-window of gfxstream now covers what the window shows of the
 display, which Windows stretches with its proportions while the window
 takes another size.
+
+WM_OWNER_CUT_CORNERS tells gfxstream the corners of the surface that the
+owner rounds, which it leaves transparent.
 ---
- gpu_display/src/gpu_display_win/surface.rs    | 72 +++++++++++++++----
- .../src/gpu_display_win/window_manager.rs     |  5 ++
- 2 files changed, 64 insertions(+), 13 deletions(-)
+ gpu_display/src/gpu_display_win/surface.rs    | 80 ++++++++++++++++---
+ .../src/gpu_display_win/window_manager.rs     |  9 +++
+ 2 files changed, 76 insertions(+), 13 deletions(-)
 
 diff --git a/gpu_display/src/gpu_display_win/surface.rs b/gpu_display/src/gpu_display_win/surface.rs
-index 496c404..c161463 100644
+index 496c404..8fac785 100644
 --- a/gpu_display/src/gpu_display_win/surface.rs
 +++ b/gpu_display/src/gpu_display_win/surface.rs
-@@ -49,6 +49,7 @@ use super::window::GuiWindow;
+@@ -49,6 +49,8 @@ use super::window::GuiWindow;
  use super::window::MessagePacket;
  use super::window_manager::AppWindowManager as WindowManager;
  use super::window_manager::KEEP_PROPORTIONS;
 +use super::window_manager::WM_OWNER_COMPOSE;
++use super::window_manager::WM_OWNER_CUT_CORNERS;
  use super::window_manager::WM_OWNER_FREEZE;
  use super::window_manager::WM_OWNER_SHOW_AREA;
  use super::window_message_processor::GeneralMessage;
-@@ -75,6 +76,7 @@ extern "C" {
+@@ -75,6 +77,8 @@ extern "C" {
      );
      fn gfxstream_backend_set_display_frame(x: c_int, y: c_int, width: c_int, height: c_int);
      fn gfxstream_backend_set_display_frozen(frozen: c_int);
 +    fn gfxstream_backend_set_composing(composing: c_int) -> *mut c_void;
++    fn gfxstream_backend_set_cut_corners(pixels: c_int);
  }
  
  // Updates the rectangle in the window's client area to which gfxstream renders.
-@@ -96,26 +98,32 @@ fn update_virtual_display_projection(
+@@ -96,26 +100,32 @@ fn update_virtual_display_projection(
          return;
      }
  
@@ -80,7 +85,7 @@ index 496c404..c161463 100644
              );
          }
      }
-@@ -151,6 +159,9 @@ pub struct Surface {
+@@ -151,6 +161,9 @@ pub struct Surface {
      virtual_display_manager: VirtualDisplayManager,
      /// Whether the user may only resize the window to the proportions of the part that it shows.
      keeps_proportions: bool,
@@ -90,7 +95,7 @@ index 496c404..c161463 100644
      #[allow(dead_code)]
      gpu_main_display_tube: Option<Rc<Tube>>,
      host_display: Arc<Mutex<HostDisplayWrapper>>,
-@@ -210,6 +221,7 @@ impl Surface {
+@@ -210,6 +223,7 @@ impl Surface {
              .context(CONTEXT_MESSAGE)?,
              virtual_display_manager,
              keeps_proportions: false,
@@ -98,7 +103,7 @@ index 496c404..c161463 100644
              gpu_main_display_tube,
              host_display,
          })
-@@ -290,12 +302,42 @@ impl Surface {
+@@ -290,12 +304,42 @@ impl Surface {
          let area = rect(x, y, width, height);
          self.virtual_display_manager
              .show_area((!area.is_empty()).then_some(area));
@@ -143,7 +148,7 @@ index 496c404..c161463 100644
      /// Called once when it is safe to assume all future messages targeting `window` will be
      /// dispatched to this `Surface`.
      fn on_message_dispatcher_attached(&mut self, window: &GuiWindow) {
-@@ -350,6 +392,10 @@ impl Surface {
+@@ -350,6 +394,16 @@ impl Surface {
                  self.show_area(window, packet.w_param, packet.l_param)
              }
              #[cfg(feature = "gfxstream_display")]
@@ -151,10 +156,16 @@ index 496c404..c161463 100644
 +                ret = Some(self.compose(window, packet.w_param != 0))
 +            }
 +            #[cfg(feature = "gfxstream_display")]
++            WindowMessage::Other(packet) if packet.msg == WM_OWNER_CUT_CORNERS => {
++                let pixels = c_int::try_from(packet.w_param).unwrap_or(c_int::MAX);
++                // SAFETY: trivially safe
++                unsafe { gfxstream_backend_set_cut_corners(pixels) }
++            }
++            #[cfg(feature = "gfxstream_display")]
              WindowMessage::Other(packet) if packet.msg == WM_OWNER_FREEZE => {
                  // SAFETY: trivially safe
                  unsafe { gfxstream_backend_set_display_frozen(c_int::from(packet.w_param != 0)) }
-@@ -413,7 +459,7 @@ impl Surface {
+@@ -413,7 +467,7 @@ impl Surface {
              // "An application should return TRUE if it processes this message."
              WindowPosMessage::WindowSizeChanging { .. } => return Some(TRUE as LRESULT),
              WindowPosMessage::WindowSizeChanged { w_param, l_param }
@@ -164,10 +175,10 @@ index 496c404..c161463 100644
                  self.on_host_viewport_change(window, l_param)
              }
 diff --git a/gpu_display/src/gpu_display_win/window_manager.rs b/gpu_display/src/gpu_display_win/window_manager.rs
-index 8dca205..df426fb 100644
+index 8dca205..7fb21ab 100644
 --- a/gpu_display/src/gpu_display_win/window_manager.rs
 +++ b/gpu_display/src/gpu_display_win/window_manager.rs
-@@ -79,6 +79,11 @@ pub(crate) const KEEP_PROPORTIONS: WPARAM = 1;
+@@ -79,6 +79,15 @@ pub(crate) const KEEP_PROPORTIONS: WPARAM = 1;
  /// last frame of the guest, stretched to its size, while the guest lays itself out anew; with 0, it
  /// shows the newest frame again.
  pub(crate) const WM_OWNER_FREEZE: UINT = WM_APP + 33;
@@ -176,6 +187,10 @@ index 8dca205..df426fb 100644
 +/// stays hidden, only passes on the keys sent to it; with 0, the display is drawn in this window
 +/// again. The result is the handle of the surface in this process, or 0 when there is none.
 +pub(crate) const WM_OWNER_COMPOSE: UINT = WM_APP + 34;
++/// Sent by the owner to the window of a scanout whose display it shows in a composition surface: the
++/// `w_param` is the side, in pixels of the pictures, of the square that the surface leaves transparent
++/// in each of their corners, which the owner rounds.
++pub(crate) const WM_OWNER_CUT_CORNERS: UINT = WM_APP + 35;
  
  /// Lets another program manage the window of each guest display.
  pub(crate) struct AppWindowManager {
