@@ -1,0 +1,1312 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Victor-root <65600486+Victor-root@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 02:11:54 +0100
+Subject: [PATCH 3/3] vulkan: present the display with DXGI on Windows
+
+The display is presented with a DXGI swapchain, in the sub-window or in
+a DirectComposition surface. Vulkan draws in D3D11 textures shared with
+it, copied into the swapchain, or through the memory of the computer
+where the device cannot share them. The swapchain of Vulkan is left for
+when DXGI fails.
+
+In the sub-window, Windows stretches the last picture to it as soon as
+it takes another size, until the next picture has that size: it never
+shows a picture of the former size, nor what lies behind it, which the
+swapchains of Vulkan do not let every driver avoid.
+
+gfxstream_backend_set_composing() draws the display in a composition
+surface instead. Another program shows the surface inside its own
+window, as a part of its content, so that the display moves, resizes
+and animates with that window in the same frames, which a window laid
+over another one cannot do. The surface shows the picture in a square
+of 1000 by 1000 units whatever its size, which the other program scales
+to the place of the display.
+---
+ host/frame_buffer.cpp                         |  28 +
+ host/frame_buffer.h                           |   3 +
+ .../virtio-gpu-gfxstream-renderer-unstable.h  |   8 +
+ host/virtio_gpu_frontend.cpp                  |   5 +
+ host/virtio_gpu_frontend.h                    |   1 +
+ host/virtio_gpu_gfxstream_renderer.cpp        |   4 +
+ host/vulkan/CMakeLists.txt                    |   4 +
+ host/vulkan/display_surface_vk.cpp            |   6 +-
+ host/vulkan/display_surface_vk.h              |   5 +-
+ host/vulkan/display_vk.cpp                    | 184 +++++-
+ host/vulkan/display_vk.h                      |  20 +
+ host/vulkan/dxgi_target_vk.cpp                | 601 ++++++++++++++++++
+ host/vulkan/dxgi_target_vk.h                  | 135 ++++
+ 13 files changed, 966 insertions(+), 38 deletions(-)
+ create mode 100644 host/vulkan/dxgi_target_vk.cpp
+ create mode 100644 host/vulkan/dxgi_target_vk.h
+
+diff --git a/host/frame_buffer.cpp b/host/frame_buffer.cpp
+index bb99d3d..ae9f206 100644
+--- a/host/frame_buffer.cpp
++++ b/host/frame_buffer.cpp
+@@ -514,6 +514,9 @@ class FrameBuffer::Impl : public gfxstream::base::EventNotificationSupport<Frame
+     // the newest.
+     void setDisplayFrozen(bool frozen);
+ 
++    // See gfxstream_backend_set_composing().
++    void* setComposing(bool composing);
++
+     hwc_rect_t getDisplayFrame() const override {
+         std::lock_guard<std::mutex> lock(m_displayFrameMutex);
+         return m_displayFrame;
+@@ -3328,6 +3331,29 @@ Renderer::FlushReadPixelPipeline FrameBuffer::Impl::getFlushReadPixelPipeline()
+     return sFrameBuffer_FlushReadPixelPipeline;
+ }
+ 
++void* FrameBuffer::Impl::setComposing(bool composing) {
++#ifdef _WIN32
++    if (!m_displayVk) {
++        return nullptr;
++    }
++    std::unique_ptr<ScopedPromise> postWorkerContinueSignal;
++    std::future<void> postWorkerContinueSignalFuture;
++    std::tie(postWorkerContinueSignal, postWorkerContinueSignalFuture) = ScopedPromise::create();
++    blockPostWorker(std::move(postWorkerContinueSignalFuture)).wait();
++    m_displayVk->drainQueues();
++    HANDLE surface;
++    {
++        AutoLock mutex(m_lock);
++        surface = m_displayVk->setComposing(composing);
++    }
++    postWorkerContinueSignal.reset();
++    repost();
++    return surface;
++#else
++    return nullptr;
++#endif
++}
++
+ void FrameBuffer::Impl::setDisplayFrozen(bool frozen) {
+     if (frozen) {
+         ColorBufferPtr shown;
+@@ -5465,6 +5491,8 @@ void FrameBuffer::setDisplayFrame(const hwc_rect_t& frame) { mImpl->setDisplayFr
+ 
+ void FrameBuffer::setDisplayFrozen(bool frozen) { mImpl->setDisplayFrozen(frozen); }
+ 
++void* FrameBuffer::setComposing(bool composing) { return mImpl->setComposing(composing); }
++
+ void FrameBuffer::lockContextStructureRead() { mImpl->lockContextStructureRead(); }
+ 
+ void FrameBuffer::unlockContextStructureRead() { mImpl->unlockContextStructureRead(); }
+diff --git a/host/frame_buffer.h b/host/frame_buffer.h
+index 36ea95f..59a390a 100644
+--- a/host/frame_buffer.h
++++ b/host/frame_buffer.h
+@@ -316,6 +316,9 @@ class FrameBuffer : public gfxstream::base::EventNotificationSupport<FrameBuffer
+     // See gfxstream_backend_set_display_frozen().
+     void setDisplayFrozen(bool frozen);
+ 
++    // See gfxstream_backend_set_composing().
++    void* setComposing(bool composing);
++
+     void lockContextStructureRead();
+     void unlockContextStructureRead();
+ 
+diff --git a/host/include/gfxstream/virtio-gpu-gfxstream-renderer-unstable.h b/host/include/gfxstream/virtio-gpu-gfxstream-renderer-unstable.h
+index d3e7fd1..32b3ded 100644
+--- a/host/include/gfxstream/virtio-gpu-gfxstream-renderer-unstable.h
++++ b/host/include/gfxstream/virtio-gpu-gfxstream-renderer-unstable.h
+@@ -70,6 +70,14 @@ VG_EXPORT void gfxstream_backend_set_display_frame(int32_t x, int32_t y, int32_t
+ // and the new frames wait. Unfrozen, it shows the newest. The guest then lays itself out anew unseen.
+ VG_EXPORT void gfxstream_backend_set_display_frozen(int frozen);
+ 
++// On Windows, draws the display in a DirectComposition surface instead of the window set up above,
++// which keeps receiving the size and the frame of the display, or in that window again. Returns the
++// handle of the surface, valid in this process, for another program to show it in its own window
++// after duplicating it. The surface shows the display in a square of 1000 by 1000 units whatever
++// the size of the pictures, which that program scales to the place of the display. Returns null
++// when drawing in the window, or when no such surface can be made.
++VG_EXPORT void* gfxstream_backend_set_composing(int composing);
++
+ VG_EXPORT void gfxstream_backend_set_screen_mask(int width, int height, const uint8_t* rgbaData);
+ 
+ VG_EXPORT void gfxstream_backend_set_screen_background(int width, int height,
+diff --git a/host/virtio_gpu_frontend.cpp b/host/virtio_gpu_frontend.cpp
+index 3215e96..f44ee70 100644
+--- a/host/virtio_gpu_frontend.cpp
++++ b/host/virtio_gpu_frontend.cpp
+@@ -1022,6 +1022,11 @@ void VirtioGpuFrontend::setDisplayFrame(int32_t x, int32_t y, int32_t width, int
+     }
+ }
+ 
++void* VirtioGpuFrontend::setComposing(bool composing) {
++    auto* fb = FrameBuffer::getFB();
++    return fb ? fb->setComposing(composing) : nullptr;
++}
++
+ void VirtioGpuFrontend::setDisplayFrozen(bool frozen) {
+     if (auto* fb = FrameBuffer::getFB()) {
+         fb->setDisplayFrozen(frozen);
+diff --git a/host/virtio_gpu_frontend.h b/host/virtio_gpu_frontend.h
+index 71edb89..edaa9ba 100644
+--- a/host/virtio_gpu_frontend.h
++++ b/host/virtio_gpu_frontend.h
+@@ -114,6 +114,7 @@ class VirtioGpuFrontend {
+ 
+     void setDisplayFrame(int32_t x, int32_t y, int32_t width, int32_t height);
+     void setDisplayFrozen(bool frozen);
++    void* setComposing(bool composing);
+ 
+     void setScreenMask(int width, int height, const uint8_t* rgbaData);
+     void setScreenBackground(int width, int height, const uint8_t* rgbaData);
+diff --git a/host/virtio_gpu_gfxstream_renderer.cpp b/host/virtio_gpu_gfxstream_renderer.cpp
+index dbbeaa0..c91b644 100644
+--- a/host/virtio_gpu_gfxstream_renderer.cpp
++++ b/host/virtio_gpu_gfxstream_renderer.cpp
+@@ -924,6 +924,10 @@ VG_EXPORT void gfxstream_backend_set_display_frozen(int frozen) {
+     sFrontend()->setDisplayFrozen(frozen != 0);
+ }
+ 
++VG_EXPORT void* gfxstream_backend_set_composing(int composing) {
++    return sFrontend()->setComposing(composing != 0);
++}
++
+ VG_EXPORT void stream_renderer_teardown() {
+     GFXSTREAM_INFO("Gfxstream shutting down.");
+     sFrontend()->teardown();
+diff --git a/host/vulkan/CMakeLists.txt b/host/vulkan/CMakeLists.txt
+index 575f568..26c5178 100644
+--- a/host/vulkan/CMakeLists.txt
++++ b/host/vulkan/CMakeLists.txt
+@@ -29,6 +29,7 @@ add_library(gfxstream-vulkan-server
+             device_op_tracker.cpp
+             display_vk.cpp
+             display_surface_vk.cpp
++            dxgi_target_vk.cpp
+             debug_utils_helper.cpp
+             external_memory.cpp
+             post_worker_vk.cpp
+@@ -77,6 +78,9 @@ target_link_libraries(gfxstream-vulkan-server PUBLIC
+         PRIVATE
+         gfxstream_opengl_headers
+         )
++if (WIN32)
++    target_link_libraries(gfxstream-vulkan-server PRIVATE d3d11 dxgi dcomp)
++endif()
+ 
+ if (WIN32)
+ target_compile_definitions(gfxstream-vulkan-server PRIVATE -DVK_USE_PLATFORM_WIN32_KHR)
+diff --git a/host/vulkan/display_surface_vk.cpp b/host/vulkan/display_surface_vk.cpp
+index d9da517..5544a1a 100644
+--- a/host/vulkan/display_surface_vk.cpp
++++ b/host/vulkan/display_surface_vk.cpp
+@@ -103,12 +103,12 @@ std::unique_ptr<DisplaySurfaceVk> DisplaySurfaceVk::create(const VulkanDispatch&
+     }
+ 
+     GFXSTREAM_VERBOSE("Created native vulkan surface");
+-    return std::unique_ptr<DisplaySurfaceVk>(new DisplaySurfaceVk(vk, instance, surface));
++    return std::unique_ptr<DisplaySurfaceVk>(new DisplaySurfaceVk(vk, instance, surface, window));
+ }
+ 
+ DisplaySurfaceVk::DisplaySurfaceVk(const VulkanDispatch& vk, VkInstance instance,
+-                                   VkSurfaceKHR surface)
+-    : mVk(vk), mInstance(instance), mSurface(surface) {}
++                                   VkSurfaceKHR surface, FBNativeWindowType window)
++    : mVk(vk), mInstance(instance), mSurface(surface), mWindow(window) {}
+ 
+ DisplaySurfaceVk::~DisplaySurfaceVk() {
+     if (mSurface != VK_NULL_HANDLE) {
+diff --git a/host/vulkan/display_surface_vk.h b/host/vulkan/display_surface_vk.h
+index 5fabf7e..c143de0 100644
+--- a/host/vulkan/display_surface_vk.h
++++ b/host/vulkan/display_surface_vk.h
+@@ -33,13 +33,16 @@ class DisplaySurfaceVk : public DisplaySurfaceImpl {
+    ~DisplaySurfaceVk();
+ 
+    VkSurfaceKHR getSurface() const { return mSurface; }
++   FBNativeWindowType getWindow() const { return mWindow; }
+ 
+   private:
+-   DisplaySurfaceVk(const VulkanDispatch& vk, VkInstance vkInstance, VkSurfaceKHR vkSurface);
++   DisplaySurfaceVk(const VulkanDispatch& vk, VkInstance vkInstance, VkSurfaceKHR vkSurface,
++                    FBNativeWindowType window);
+ 
+    const VulkanDispatch& mVk;
+    VkInstance mInstance = VK_NULL_HANDLE;
+    VkSurfaceKHR mSurface = VK_NULL_HANDLE;
++   const FBNativeWindowType mWindow;
+ };
+ 
+ }  // namespace vk
+diff --git a/host/vulkan/display_vk.cpp b/host/vulkan/display_vk.cpp
+index 74b5b89..36a0860 100644
+--- a/host/vulkan/display_vk.cpp
++++ b/host/vulkan/display_vk.cpp
+@@ -150,7 +150,13 @@ void DisplayVk::bindToSurfaceImpl(DisplaySurface* surface) { m_needToRecreateSwa
+ 
+ void DisplayVk::surfaceUpdated(DisplaySurface* surface) { m_needToRecreateSwapChain = true; }
+ 
+-void DisplayVk::unbindFromSurfaceImpl() { destroySwapchain(); }
++void DisplayVk::unbindFromSurfaceImpl() {
++    destroySwapchain();
++#ifdef _WIN32
++    // Its window goes away.
++    m_windowTarget.reset();
++#endif
++}
+ 
+ void DisplayVk::destroySwapchain() {
+     drainQueues();
+@@ -161,9 +167,70 @@ void DisplayVk::destroySwapchain() {
+     }
+     m_swapchainImageReleaseSemaphores.clear();
+     m_swapChainStateVk.reset();
++#ifdef _WIN32
++    m_target = nullptr;
++#endif
+     m_needToRecreateSwapChain = true;
+ }
+ 
++#ifdef _WIN32
++HANDLE DisplayVk::setComposing(bool composing) {
++    destroySwapchain();
++    if (composing && !m_composition) {
++        m_composition =
++            DxgiTargetVk::create(m_vk, m_vkPhysicalDevice, m_vkDevice, m_compositorQueueFamilyIndex,
++                                 m_debugUtilsHelper, nullptr);
++    }
++    m_composing = composing && m_composition;
++    return m_composing ? m_composition->getSurfaceHandle() : nullptr;
++}
++#endif
++
++bool DisplayVk::presentsWithDxgi() const {
++#ifdef _WIN32
++    return m_target != nullptr;
++#else
++    return false;
++#endif
++}
++
++VkFormat DisplayVk::getTargetFormat() const {
++#ifdef _WIN32
++    if (m_target) {
++        return DxgiTargetVk::kFormat;
++    }
++#endif
++    return m_swapChainStateVk->getFormat();
++}
++
++#ifdef _WIN32
++bool DisplayVk::recreateDxgiTarget(const DisplaySurface& surface) {
++    const auto* surfaceVk = static_cast<const DisplaySurfaceVk*>(surface.getImpl());
++    if (m_composing) {
++        m_target = m_composition.get();
++    } else {
++        if (!m_windowTarget || m_windowTarget->getWindow() != surfaceVk->getWindow()) {
++            m_windowTarget.reset();
++            m_windowTarget = DxgiTargetVk::create(m_vk, m_vkPhysicalDevice, m_vkDevice,
++                                                  m_compositorQueueFamilyIndex, m_debugUtilsHelper,
++                                                  surfaceVk->getWindow());
++        }
++        m_target = m_windowTarget.get();
++    }
++    if (!m_target || !m_target->setExtent(surface.getWidth(), surface.getHeight())) {
++        m_target = nullptr;
++        return false;
++    }
++    const size_t imageCount = m_target->getImageCount();
++    m_postResourceFutures.resize(imageCount, std::nullopt);
++    for (size_t i = 0; i < imageCount + 1; ++i) {
++        m_freePostResources.emplace_back(PostResource::create(m_vk, m_vkDevice, m_vkCommandPool));
++    }
++    m_needToRecreateSwapChain = false;
++    return true;
++}
++#endif
++
+ bool DisplayVk::recreateSwapchain() {
+     destroySwapchain();
+ 
+@@ -171,6 +238,16 @@ bool DisplayVk::recreateSwapchain() {
+     if (!surface) {
+         GFXSTREAM_FATAL("DisplayVk can't create VkSwapchainKHR without a VkSurfaceKHR");
+     }
++#ifdef _WIN32
++    // Windows stretches the pictures of a DXGI swapchain to its window, which the swapchains of
++    // Vulkan do not let it do everywhere. Those are left for when DXGI fails.
++    if (recreateDxgiTarget(*surface)) {
++        return true;
++    }
++    if (m_composing) {
++        return false;
++    }
++#endif
+     const auto* surfaceVk = static_cast<const DisplaySurfaceVk*>(surface->getImpl());
+ 
+     if (!SwapChainStateVk::validateQueueFamilyProperties(
+@@ -432,7 +509,7 @@ DisplayVk::PostResult DisplayVk::postImpl(const Post& postCmd) {
+     };
+ 
+     const auto* surface = getBoundSurface();
+-    if (!m_swapChainStateVk || !surface) {
++    if ((!m_swapChainStateVk && !presentsWithDxgi()) || !surface) {
+         GFXSTREAM_ERROR("Cannot post ColorBuffer: No surface bound.");
+         return PostResult{true, std::move(completedFuture)};
+     }
+@@ -498,9 +575,16 @@ DisplayVk::PostResult DisplayVk::postImpl(const Post& postCmd) {
+     VkSemaphore imageReadySem = postResource->m_swapchainImageAcquireSemaphore;
+ 
+     uint32_t imageIndex;
++#ifdef _WIN32
++    if (m_target) {
++        imageIndex = m_target->acquire();
++    }
++#endif
+     VkResult acquireRes =
+-        m_vk.vkAcquireNextImageKHR(m_vkDevice, m_swapChainStateVk->getSwapChain(), UINT64_MAX,
+-                                   imageReadySem, VK_NULL_HANDLE, &imageIndex);
++        presentsWithDxgi()
++            ? VK_SUCCESS
++            : m_vk.vkAcquireNextImageKHR(m_vkDevice, m_swapChainStateVk->getSwapChain(), UINT64_MAX,
++                                         imageReadySem, VK_NULL_HANDLE, &imageIndex);
+     if (shouldRecreateSwapchain(acquireRes)) {
+         // Keep postResource alive until destroySwapchain() drains queues because
+         // vkAcquireNextImageKHR(VK_SUBOPTIMAL_KHR) still signals imageReadySem.
+@@ -530,9 +614,27 @@ DisplayVk::PostResult DisplayVk::postImpl(const Post& postCmd) {
+ 
+     VkImageLayout currentSwapchainLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+     VkAccessFlags curSrcAccessMask = VK_ACCESS_NONE;
+-    VkImage currentSwapchainImage = m_swapChainStateVk->getVkImages()[imageIndex];
+-    VkRenderPass currentSwapchainRenderpass = m_swapChainStateVk->getVkRenderPasses()[imageIndex];
+-    VkFramebuffer currentSwapchainFramebuffer = m_swapChainStateVk->getVkFramebuffers()[imageIndex];
++    VkImage currentSwapchainImage = VK_NULL_HANDLE;
++    VkRenderPass currentSwapchainRenderpass = VK_NULL_HANDLE;
++    VkFramebuffer currentSwapchainFramebuffer = VK_NULL_HANDLE;
++    VkExtent2D swapchainImageExtent = {};
++#ifdef _WIN32
++    if (m_target) {
++        currentSwapchainImage = m_target->getImage(imageIndex);
++        currentSwapchainRenderpass = m_target->getRenderPass(imageIndex);
++        currentSwapchainFramebuffer = m_target->getFramebuffer(imageIndex);
++        swapchainImageExtent = m_target->getExtent();
++    }
++#endif
++    if (!presentsWithDxgi()) {
++        currentSwapchainImage = m_swapChainStateVk->getVkImages()[imageIndex];
++        currentSwapchainRenderpass = m_swapChainStateVk->getVkRenderPasses()[imageIndex];
++        currentSwapchainFramebuffer = m_swapChainStateVk->getVkFramebuffers()[imageIndex];
++        // The extent used during swapchain creation must be used here and not the current
++        // surface's extent as the swapchain may not have been updated after the surface resized.
++        // The blit must not try to write outside of the extent of the existing swapchain images.
++        swapchainImageExtent = m_swapChainStateVk->getImageExtent();
++    }
+     const VkImageSubresourceRange subresourceRange = {
+         .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+         .baseMipLevel = 0,
+@@ -541,11 +643,6 @@ DisplayVk::PostResult DisplayVk::postImpl(const Post& postCmd) {
+         .layerCount = 1,
+     };
+ 
+-    // Note: The extent used during swapchain creation must be used here and not the
+-    // current surface's extent as the swapchain may not have been updated after the
+-    // surface resized. The blit must not try to write outside of the extent of the
+-    // existing swapchain images.
+-    const VkExtent2D swapchainImageExtent = m_swapChainStateVk->getImageExtent();
+     const hwc_rect_t wholeImage = {
+         .left = 0,
+         .top = 0,
+@@ -563,7 +660,7 @@ DisplayVk::PostResult DisplayVk::postImpl(const Post& postCmd) {
+ 
+     CompositorVk::ImageDrawParams drawParams = {
+         .commandBuffer = cmdBuff,
+-        .targetFormat = m_swapChainStateVk->getFormat(),
++        .targetFormat = getTargetFormat(),
+         .targetWidth = swapchainImageExtent.width,
+         .targetHeight = swapchainImageExtent.height,
+         .targetRenderPass = currentSwapchainRenderpass,
+@@ -821,37 +918,45 @@ DisplayVk::PostResult DisplayVk::postImpl(const Post& postCmd) {
+         }
+     }
+ 
+-    VkImageMemoryBarrier releaseSwapchainImageBarrier = {
+-        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+-        .srcAccessMask = curSrcAccessMask,
+-        .dstAccessMask = 0,
+-        .oldLayout = currentSwapchainLayout,
+-        .newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+-        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+-        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+-        .image = currentSwapchainImage,
+-        .subresourceRange = subresourceRange,
+-    };
++#ifdef _WIN32
++    if (m_target) {
++        m_target->recordRelease(cmdBuff, imageIndex, currentSwapchainLayout, curSrcStageMask,
++                                curSrcAccessMask);
++    }
++#endif
++    if (!presentsWithDxgi()) {
++        VkImageMemoryBarrier releaseSwapchainImageBarrier = {
++            .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
++            .srcAccessMask = curSrcAccessMask,
++            .dstAccessMask = 0,
++            .oldLayout = currentSwapchainLayout,
++            .newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
++            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
++            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
++            .image = currentSwapchainImage,
++            .subresourceRange = subresourceRange,
++        };
+ 
+-    m_vk.vkCmdPipelineBarrier(cmdBuff, curSrcStageMask, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0,
+-                              nullptr, 0, nullptr, 1, &releaseSwapchainImageBarrier);
+-    currentSwapchainLayout = releaseSwapchainImageBarrier.newLayout;
+-    curSrcStageMask = VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
+-    curSrcAccessMask = releaseSwapchainImageBarrier.dstAccessMask;
++        m_vk.vkCmdPipelineBarrier(cmdBuff, curSrcStageMask, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0,
++                                  0, nullptr, 0, nullptr, 1, &releaseSwapchainImageBarrier);
++    }
+ 
+     VK_CHECK(m_vk.vkEndCommandBuffer(cmdBuff));
+ 
+     VkFence postCompleteFence = postResource->m_swapchainImageReleaseFence;
+     VK_CHECK(m_vk.vkResetFences(m_vkDevice, 1, &postCompleteFence));
+-    VkSemaphore postCompleteSemaphore = m_swapchainImageReleaseSemaphores[imageIndex];
++    // A DXGI swapchain waits for nothing, and nothing waits for it but the fence.
++    const uint32_t semaphoreCount = presentsWithDxgi() ? 0 : 1;
++    VkSemaphore postCompleteSemaphore =
++        presentsWithDxgi() ? VK_NULL_HANDLE : m_swapchainImageReleaseSemaphores[imageIndex];
+     VkPipelineStageFlags waitStages[] = {acquireWaitStage};
+     VkSubmitInfo submitInfo = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+-                               .waitSemaphoreCount = 1,
++                               .waitSemaphoreCount = semaphoreCount,
+                                .pWaitSemaphores = &imageReadySem,
+                                .pWaitDstStageMask = waitStages,
+                                .commandBufferCount = 1,
+                                .pCommandBuffers = &cmdBuff,
+-                               .signalSemaphoreCount = 1,
++                               .signalSemaphoreCount = semaphoreCount,
+                                .pSignalSemaphores = &postCompleteSemaphore};
+     {
+         gfxstream::base::AutoLock lock(*m_compositorVkQueueLock);
+@@ -877,6 +982,17 @@ DisplayVk::PostResult DisplayVk::postImpl(const Post& postCmd) {
+         }).share();
+     m_postResourceFutures[imageIndex] = postResourceFuture;
+ 
++#ifdef _WIN32
++    if (m_target) {
++        postResourceFuture.wait();
++        if (!m_target->present(imageIndex)) {
++            return PostResult{false, std::shared_future<void>()};
++        }
++        return PostResult{true, std::async(std::launch::deferred, [postResourceFuture] {
++                                    postResourceFuture.wait();
++                                }).share()};
++    }
++#endif
+     auto swapChain = m_swapChainStateVk->getSwapChain();
+     VkPresentInfoKHR presentInfo = {.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
+                                     .waitSemaphoreCount = 1,
+@@ -956,12 +1072,12 @@ bool DisplayVk::canPost(const VkImageCreateInfo& postImageCi) {
+         return false;
+     }
+ 
+-    VkFormat swapChainFormat = m_swapChainStateVk->getFormat();
++    VkFormat swapChainFormat = getTargetFormat();
+     if (formatIsSInt(postImageCi.format) || formatIsSInt(swapChainFormat)) {
+         // According to VUID-vkCmdBlitImage-srcImage-00229, if either of srcImage or dstImage was
+         // created with a signed integer VkFormat, the other must also have been created with a
+         // signed integer VkFormat.
+-        if (!(formatIsSInt(postImageCi.format) && formatIsSInt(m_swapChainStateVk->getFormat()))) {
++        if (!(formatIsSInt(postImageCi.format) && formatIsSInt(swapChainFormat))) {
+             GFXSTREAM_ERROR(
+                 "The format(%s) doesn't match with the format of the presentable image(%s): either "
+                 "of the formats is a signed integer VkFormat, but the other is not.",
+diff --git a/host/vulkan/display_vk.h b/host/vulkan/display_vk.h
+index d902dab..1460609 100644
+--- a/host/vulkan/display_vk.h
++++ b/host/vulkan/display_vk.h
+@@ -27,6 +27,7 @@
+ #include "compositor_vk.h"
+ #include "debug_utils_helper.h"
+ #include "display_surface_vk.h"
++#include "dxgi_target_vk.h"
+ #include "gfxstream/host/display.h"
+ #include "gfxstream/host/hwc2.h"
+ #include "gfxstream/synchronization/Lock.h"
+@@ -74,6 +75,13 @@ class DisplayVk : public Display {
+     void drainQueues();
+     void clear();
+ 
++#ifdef _WIN32
++    // Draws in a composition surface instead of the bound surface, or in the bound surface again.
++    // Returns the handle of the composition surface, null if there is none. The post worker must
++    // be blocked.
++    HANDLE setComposing(bool composing);
++#endif
++
+    protected:
+     void bindToSurfaceImpl(DisplaySurface* surface) override;
+     void surfaceUpdated(DisplaySurface* surface) override;
+@@ -154,6 +162,18 @@ class DisplayVk : public Display {
+ 
+     std::unique_ptr<SwapChainStateVk> m_swapChainStateVk;
+     bool m_needToRecreateSwapChain = true;
++#ifdef _WIN32
++    bool recreateDxgiTarget(const DisplaySurface& surface);
++    // Kept once created: the program that shows it holds its handle.
++    std::unique_ptr<DxgiTargetVk> m_composition;
++    bool m_composing = false;
++    // For the window of the bound surface.
++    std::unique_ptr<DxgiTargetVk> m_windowTarget;
++    // One of the above, or none while the swapchain of Vulkan presents.
++    DxgiTargetVk* m_target = nullptr;
++#endif
++    bool presentsWithDxgi() const;
++    VkFormat getTargetFormat() const;
+ 
+     std::unordered_map<VkFormat, VkFormatProperties> m_vkFormatProperties;
+ };
+diff --git a/host/vulkan/dxgi_target_vk.cpp b/host/vulkan/dxgi_target_vk.cpp
+new file mode 100644
+index 0000000..b904de7
+--- /dev/null
++++ b/host/vulkan/dxgi_target_vk.cpp
+@@ -0,0 +1,601 @@
++// Copyright 2026 The Android Open Source Project
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++// http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++#include "dxgi_target_vk.h"
++
++#ifdef _WIN32
++
++#include <dcomp.h>
++#include <dxgi1_6.h>
++
++#include <algorithm>
++#include <cstring>
++#include <thread>
++
++#include "gfxstream/common/logging.h"
++#include "vk_utils.h"
++
++namespace gfxstream {
++namespace host {
++namespace vk {
++
++using Microsoft::WRL::ComPtr;
++
++namespace {
++
++// Two for the swapchain, one more so that Vulkan never waits for the copy of the previous picture.
++constexpr uint32_t kImageCount = 3;
++constexpr uint32_t kSwapChainBufferCount = 2;
++constexpr uint32_t kBytesPerPixel = 4;
++// The least that a new surface holds, before the size of the first picture is known.
++constexpr uint32_t kFirstSide = 16;
++
++ComPtr<IDXGIAdapter1> adapterOf(const VulkanDispatch& vk, VkPhysicalDevice physicalDevice) {
++    VkPhysicalDeviceIDProperties ids = {
++        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES,
++    };
++    VkPhysicalDeviceProperties2 properties = {
++        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,
++        .pNext = &ids,
++    };
++    auto getProperties = vk.vkGetPhysicalDeviceProperties2 ? vk.vkGetPhysicalDeviceProperties2
++                                                           : vk.vkGetPhysicalDeviceProperties2KHR;
++    ComPtr<IDXGIFactory4> factory;
++    if (!getProperties || FAILED(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory)))) {
++        return nullptr;
++    }
++    getProperties(physicalDevice, &properties);
++    if (!ids.deviceLUIDValid) {
++        return nullptr;
++    }
++    LUID luid;
++    static_assert(sizeof(luid) == VK_LUID_SIZE);
++    std::memcpy(&luid, ids.deviceLUID, sizeof(luid));
++    ComPtr<IDXGIAdapter1> adapter;
++    if (FAILED(factory->EnumAdapterByLuid(luid, IID_PPV_ARGS(&adapter)))) {
++        return nullptr;
++    }
++    return adapter;
++}
++
++}  // namespace
++
++std::unique_ptr<DxgiTargetVk> DxgiTargetVk::create(const VulkanDispatch& vk,
++                                                   VkPhysicalDevice physicalDevice, VkDevice device,
++                                                   uint32_t queueFamilyIndex,
++                                                   DebugUtilsHelper debugUtils, HWND window) {
++    std::unique_ptr<DxgiTargetVk> target(
++        new DxgiTargetVk(vk, physicalDevice, device, queueFamilyIndex, debugUtils, window));
++    if (!target->initialize()) {
++        return nullptr;
++    }
++    return target;
++}
++
++DxgiTargetVk::DxgiTargetVk(const VulkanDispatch& vk, VkPhysicalDevice physicalDevice,
++                           VkDevice device, uint32_t queueFamilyIndex, DebugUtilsHelper debugUtils,
++                           HWND window)
++    : m_vk(vk),
++      m_physicalDevice(physicalDevice),
++      m_device(device),
++      m_queueFamilyIndex(queueFamilyIndex),
++      m_debugUtils(debugUtils),
++      m_window(window) {}
++
++DxgiTargetVk::~DxgiTargetVk() {
++    destroyImages();
++    m_swapChain.Reset();
++    if (m_surfaceHandle) {
++        CloseHandle(m_surfaceHandle);
++    }
++}
++
++bool DxgiTargetVk::initialize() {
++    // The textures can only be shared with D3D11 on the adapter of Vulkan. Elsewhere, any device
++    // copies the pictures from the memory of the computer.
++    ComPtr<IDXGIAdapter1> adapter = adapterOf(m_vk, m_physicalDevice);
++    const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
++    HRESULT result = D3D11CreateDevice(
++        adapter.Get(), adapter ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE, nullptr,
++        D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels, ARRAYSIZE(levels), D3D11_SDK_VERSION,
++        &m_d3dDevice, nullptr, &m_d3dContext);
++    if (FAILED(result)) {
++        result = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr,
++                                   D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels, ARRAYSIZE(levels),
++                                   D3D11_SDK_VERSION, &m_d3dDevice, nullptr, &m_d3dContext);
++        adapter.Reset();
++    }
++    if (FAILED(result)) {
++        GFXSTREAM_ERROR("Failed to create a D3D11 device for the composition surface: %lx.",
++                        result);
++        return false;
++    }
++    m_shares = adapter && m_vk.vkGetMemoryWin32HandlePropertiesKHR;
++
++    // Presents each picture without letting several wait: they would only add delay.
++    ComPtr<IDXGIDevice1> dxgiDevice;
++    if (SUCCEEDED(m_d3dDevice.As(&dxgiDevice))) {
++        dxgiDevice->SetMaximumFrameLatency(1);
++    }
++
++    ComPtr<IDXGIFactoryMedia> factory;
++    result = CreateDXGIFactory2(0, IID_PPV_ARGS(&factory));
++    if (FAILED(result)) {
++        GFXSTREAM_ERROR("Failed to create a DXGI factory: %lx.", result);
++        return false;
++    }
++    // Stretched, the part of the buffers that holds the picture fills the window, or the whole
++    // buffers, which the transform then turns into the square that the other program scales.
++    const DXGI_SWAP_CHAIN_DESC1 description = {
++        .Width = kFirstSide,
++        .Height = kFirstSide,
++        .Format = DXGI_FORMAT_B8G8R8A8_UNORM,
++        .SampleDesc = {.Count = 1},
++        .BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT,
++        .BufferCount = kSwapChainBufferCount,
++        .Scaling = DXGI_SCALING_STRETCH,
++        .SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
++        .AlphaMode = DXGI_ALPHA_MODE_IGNORE,
++    };
++    ComPtr<IDXGISwapChain1> swapChain;
++    if (m_window) {
++        ComPtr<IDXGIFactory2> windowFactory;
++        result = factory.As(&windowFactory);
++        if (SUCCEEDED(result)) {
++            result = windowFactory->CreateSwapChainForHwnd(
++                m_d3dDevice.Get(), m_window, &description, nullptr, nullptr, &swapChain);
++        }
++        if (SUCCEEDED(result)) {
++            // The window is not the one of the user, who must not turn it into a full screen.
++            windowFactory->MakeWindowAssociation(m_window, DXGI_MWA_NO_WINDOW_CHANGES);
++        }
++    } else {
++        result = DCompositionCreateSurfaceHandle(COMPOSITIONOBJECT_ALL_ACCESS, nullptr,
++                                                 &m_surfaceHandle);
++        if (SUCCEEDED(result)) {
++            result = factory->CreateSwapChainForCompositionSurfaceHandle(
++                m_d3dDevice.Get(), m_surfaceHandle, &description, nullptr, &swapChain);
++        }
++    }
++    if (FAILED(result) || FAILED(swapChain.As(&m_swapChain))) {
++        GFXSTREAM_ERROR("Failed to create a DXGI swapchain: %lx.", result);
++        return false;
++    }
++    m_imageSize = {kFirstSide, kFirstSide};
++    GFXSTREAM_INFO("DXGI swapchain ready for %s, %s.",
++                   m_window ? "a window" : "a composition surface",
++                   m_shares ? "shared with Vulkan" : "copied through memory");
++    return true;
++}
++
++bool DxgiTargetVk::setExtent(uint32_t width, uint32_t height) {
++    width = std::max(width, 1u);
++    height = std::max(height, 1u);
++    if (m_images.empty() || width > m_imageSize.width || height > m_imageSize.height) {
++        const uint32_t imageWidth = std::max(width, m_images.empty() ? 0 : m_imageSize.width);
++        const uint32_t imageHeight = std::max(height, m_images.empty() ? 0 : m_imageSize.height);
++        destroyImages();
++        // The buffers in use by the composition are released by the next present.
++        HRESULT result =
++            m_swapChain->ResizeBuffers(0, imageWidth, imageHeight, DXGI_FORMAT_UNKNOWN, 0);
++        if (FAILED(result)) {
++            GFXSTREAM_ERROR("Failed to resize the composition swapchain: %lx.", result);
++            return false;
++        }
++        m_imageSize = {imageWidth, imageHeight};
++        if (!createImages(imageWidth, imageHeight)) {
++            destroyImages();
++            return false;
++        }
++    }
++    m_extent = {width, height};
++    return true;
++}
++
++bool DxgiTargetVk::createImages(uint32_t width, uint32_t height) {
++    m_images.resize(kImageCount);
++    for (auto& image : m_images) {
++        if (m_shares && !importTexture(image, width, height)) {
++            GFXSTREAM_WARNING(
++                "Vulkan cannot draw in D3D11 textures, the pictures go through memory.");
++            destroyImages();
++            m_images.resize(kImageCount);
++            m_shares = false;
++            return createImages(width, height);
++        }
++        if (!m_shares &&
++            (!createImage(image, width, height) || !createReadback(image, width, height))) {
++            return false;
++        }
++        if (!createTarget(image, width, height)) {
++            return false;
++        }
++        const D3D11_QUERY_DESC query = {.Query = D3D11_QUERY_EVENT};
++        if (FAILED(m_d3dDevice->CreateQuery(&query, &image.copied))) {
++            return false;
++        }
++    }
++    m_next = 0;
++    return true;
++}
++
++bool DxgiTargetVk::createImage(Image& image, uint32_t width, uint32_t height) {
++    const VkImageCreateInfo imageCi = {
++        .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
++        .imageType = VK_IMAGE_TYPE_2D,
++        .format = kFormat,
++        .extent = {width, height, 1},
++        .mipLevels = 1,
++        .arrayLayers = 1,
++        .samples = VK_SAMPLE_COUNT_1_BIT,
++        .tiling = VK_IMAGE_TILING_OPTIMAL,
++        .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
++                 VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
++        .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
++        .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
++    };
++    if (m_vk.vkCreateImage(m_device, &imageCi, nullptr, &image.image) != VK_SUCCESS) {
++        return false;
++    }
++    VkMemoryRequirements requirements;
++    m_vk.vkGetImageMemoryRequirements(m_device, image.image, &requirements);
++    const VkMemoryAllocateInfo allocateInfo = {
++        .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
++        .allocationSize = requirements.size,
++        .memoryTypeIndex =
++            findMemoryType(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT),
++    };
++    return m_vk.vkAllocateMemory(m_device, &allocateInfo, nullptr, &image.memory) == VK_SUCCESS &&
++           m_vk.vkBindImageMemory(m_device, image.image, image.memory, 0) == VK_SUCCESS;
++}
++
++bool DxgiTargetVk::importTexture(Image& image, uint32_t width, uint32_t height) {
++    const D3D11_TEXTURE2D_DESC textureDescription = {
++        .Width = width,
++        .Height = height,
++        .MipLevels = 1,
++        .ArraySize = 1,
++        .Format = DXGI_FORMAT_B8G8R8A8_UNORM,
++        .SampleDesc = {.Count = 1},
++        .Usage = D3D11_USAGE_DEFAULT,
++        .BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE,
++        .MiscFlags = D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_NTHANDLE,
++    };
++    ComPtr<IDXGIResource1> shared;
++    if (FAILED(m_d3dDevice->CreateTexture2D(&textureDescription, nullptr, &image.texture)) ||
++        FAILED(image.texture.As(&shared)) ||
++        FAILED(shared->CreateSharedHandle(nullptr,
++                                          DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE,
++                                          nullptr, &image.textureHandle))) {
++        return false;
++    }
++
++    const VkExternalMemoryImageCreateInfo externalCi = {
++        .sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO,
++        .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_BIT,
++    };
++    const VkImageCreateInfo imageCi = {
++        .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
++        .pNext = &externalCi,
++        .imageType = VK_IMAGE_TYPE_2D,
++        .format = kFormat,
++        .extent = {width, height, 1},
++        .mipLevels = 1,
++        .arrayLayers = 1,
++        .samples = VK_SAMPLE_COUNT_1_BIT,
++        .tiling = VK_IMAGE_TILING_OPTIMAL,
++        .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
++        .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
++        .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
++    };
++    if (m_vk.vkCreateImage(m_device, &imageCi, nullptr, &image.image) != VK_SUCCESS) {
++        return false;
++    }
++    VkMemoryWin32HandlePropertiesKHR handleProperties = {
++        .sType = VK_STRUCTURE_TYPE_MEMORY_WIN32_HANDLE_PROPERTIES_KHR,
++    };
++    if (m_vk.vkGetMemoryWin32HandlePropertiesKHR(
++            m_device, VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_BIT, image.textureHandle,
++            &handleProperties) != VK_SUCCESS) {
++        return false;
++    }
++    VkMemoryRequirements requirements;
++    m_vk.vkGetImageMemoryRequirements(m_device, image.image, &requirements);
++    const uint32_t memoryType =
++        findMemoryType(requirements.memoryTypeBits & handleProperties.memoryTypeBits,
++                       VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
++    if (memoryType == UINT32_MAX) {
++        return false;
++    }
++    const VkMemoryDedicatedAllocateInfo dedicatedInfo = {
++        .sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO,
++        .image = image.image,
++    };
++    const VkImportMemoryWin32HandleInfoKHR importInfo = {
++        .sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_WIN32_HANDLE_INFO_KHR,
++        .pNext = &dedicatedInfo,
++        .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_BIT,
++        .handle = image.textureHandle,
++    };
++    const VkMemoryAllocateInfo allocateInfo = {
++        .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
++        .pNext = &importInfo,
++        .allocationSize = requirements.size,
++        .memoryTypeIndex = memoryType,
++    };
++    return m_vk.vkAllocateMemory(m_device, &allocateInfo, nullptr, &image.memory) == VK_SUCCESS &&
++           m_vk.vkBindImageMemory(m_device, image.image, image.memory, 0) == VK_SUCCESS;
++}
++
++bool DxgiTargetVk::createReadback(Image& image, uint32_t width, uint32_t height) {
++    const VkBufferCreateInfo bufferCi = {
++        .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
++        .size = VkDeviceSize{width} * height * kBytesPerPixel,
++        .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT,
++        .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
++    };
++    if (m_vk.vkCreateBuffer(m_device, &bufferCi, nullptr, &image.readback) != VK_SUCCESS) {
++        return false;
++    }
++    VkMemoryRequirements requirements;
++    m_vk.vkGetBufferMemoryRequirements(m_device, image.readback, &requirements);
++    const uint32_t memoryType =
++        findMemoryType(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
++                                                        VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
++                                                        VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
++    const VkMemoryAllocateInfo allocateInfo = {
++        .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
++        .allocationSize = requirements.size,
++        .memoryTypeIndex = memoryType != UINT32_MAX
++                               ? memoryType
++                               : findMemoryType(requirements.memoryTypeBits,
++                                                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
++                                                    VK_MEMORY_PROPERTY_HOST_COHERENT_BIT),
++    };
++    return allocateInfo.memoryTypeIndex != UINT32_MAX &&
++           m_vk.vkAllocateMemory(m_device, &allocateInfo, nullptr, &image.readbackMemory) ==
++               VK_SUCCESS &&
++           m_vk.vkBindBufferMemory(m_device, image.readback, image.readbackMemory, 0) ==
++               VK_SUCCESS &&
++           m_vk.vkMapMemory(m_device, image.readbackMemory, 0, VK_WHOLE_SIZE, 0,
++                            &image.readbackData) == VK_SUCCESS;
++}
++
++bool DxgiTargetVk::createTarget(Image& image, uint32_t width, uint32_t height) {
++    const VkImageViewCreateInfo viewCi = {
++        .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
++        .image = image.image,
++        .viewType = VK_IMAGE_VIEW_TYPE_2D,
++        .format = kFormat,
++        .subresourceRange = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
++                             .levelCount = 1,
++                             .layerCount = 1},
++    };
++    if (m_vk.vkCreateImageView(m_device, &viewCi, nullptr, &image.view) != VK_SUCCESS) {
++        return false;
++    }
++    // As for the images of a swapchain, see SwapChainStateVk.
++    const VkAttachmentDescription colorAttachment = {
++        .format = kFormat,
++        .samples = VK_SAMPLE_COUNT_1_BIT,
++        .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD,
++        .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
++        .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
++        .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
++        .initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
++        .finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
++    };
++    const VkAttachmentReference colorAttachmentRef = {
++        .attachment = 0,
++        .layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
++    };
++    const VkSubpassDescription subpass = {
++        .pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS,
++        .colorAttachmentCount = 1,
++        .pColorAttachments = &colorAttachmentRef,
++    };
++    const VkSubpassDependency dependency = {
++        .srcSubpass = VK_SUBPASS_EXTERNAL,
++        .dstSubpass = 0,
++        .srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
++        .dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
++        .srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
++        .dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
++    };
++    const VkRenderPassCreateInfo renderPassCi = {
++        .sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
++        .attachmentCount = 1,
++        .pAttachments = &colorAttachment,
++        .subpassCount = 1,
++        .pSubpasses = &subpass,
++        .dependencyCount = 1,
++        .pDependencies = &dependency,
++    };
++    if (m_vk.vkCreateRenderPass(m_device, &renderPassCi, nullptr, &image.renderPass) !=
++        VK_SUCCESS) {
++        return false;
++    }
++    const VkFramebufferCreateInfo framebufferCi = {
++        .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
++        .renderPass = image.renderPass,
++        .attachmentCount = 1,
++        .pAttachments = &image.view,
++        .width = width,
++        .height = height,
++        .layers = 1,
++    };
++    if (m_vk.vkCreateFramebuffer(m_device, &framebufferCi, nullptr, &image.framebuffer) !=
++        VK_SUCCESS) {
++        return false;
++    }
++    m_debugUtils.addDebugLabel(image.image, "DxgiTargetVk.image");
++    return true;
++}
++
++void DxgiTargetVk::destroyImages() {
++    for (auto& image : m_images) {
++        m_vk.vkDestroyFramebuffer(m_device, image.framebuffer, nullptr);
++        m_vk.vkDestroyRenderPass(m_device, image.renderPass, nullptr);
++        m_vk.vkDestroyImageView(m_device, image.view, nullptr);
++        m_vk.vkDestroyImage(m_device, image.image, nullptr);
++        m_vk.vkFreeMemory(m_device, image.memory, nullptr);
++        m_vk.vkDestroyBuffer(m_device, image.readback, nullptr);
++        m_vk.vkFreeMemory(m_device, image.readbackMemory, nullptr);
++        if (image.textureHandle) {
++            CloseHandle(image.textureHandle);
++        }
++    }
++    m_images.clear();
++    if (m_d3dContext) {
++        m_d3dContext->ClearState();
++        m_d3dContext->Flush();
++    }
++}
++
++uint32_t DxgiTargetVk::findMemoryType(uint32_t allowed, VkMemoryPropertyFlags wanted) const {
++    VkPhysicalDeviceMemoryProperties properties;
++    m_vk.vkGetPhysicalDeviceMemoryProperties(m_physicalDevice, &properties);
++    for (uint32_t type = 0; type < properties.memoryTypeCount; ++type) {
++        if ((allowed & (1u << type)) &&
++            (properties.memoryTypes[type].propertyFlags & wanted) == wanted) {
++            return type;
++        }
++    }
++    for (uint32_t type = 0; type < properties.memoryTypeCount; ++type) {
++        if (allowed & (1u << type)) {
++            return wanted == VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT ? type : UINT32_MAX;
++        }
++    }
++    return UINT32_MAX;
++}
++
++uint32_t DxgiTargetVk::acquire() {
++    const uint32_t index = m_next;
++    m_next = (m_next + 1) % m_images.size();
++    // The copy into the swapchain takes a fraction of a frame.
++    Image& image = m_images[index];
++    while (image.isCopying && m_d3dContext->GetData(image.copied.Get(), nullptr, 0, 0) == S_FALSE) {
++        std::this_thread::yield();
++    }
++    image.isCopying = false;
++    return index;
++}
++
++void DxgiTargetVk::recordRelease(VkCommandBuffer commandBuffer, uint32_t index,
++                                 VkImageLayout layout, VkPipelineStageFlags stage,
++                                 VkAccessFlags access) {
++    const Image& image = m_images[index];
++    const VkImageSubresourceRange range = {
++        .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
++        .levelCount = 1,
++        .layerCount = 1,
++    };
++    if (m_shares) {
++        // D3D11 reads it next.
++        const VkImageMemoryBarrier toD3d = {
++            .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
++            .srcAccessMask = access,
++            .dstAccessMask = 0,
++            .oldLayout = layout,
++            .newLayout = VK_IMAGE_LAYOUT_GENERAL,
++            .srcQueueFamilyIndex = m_queueFamilyIndex,
++            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL,
++            .image = image.image,
++            .subresourceRange = range,
++        };
++        m_vk.vkCmdPipelineBarrier(commandBuffer, stage, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0,
++                                  nullptr, 0, nullptr, 1, &toD3d);
++        return;
++    }
++    const VkImageMemoryBarrier toCopy = {
++        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
++        .srcAccessMask = access,
++        .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT,
++        .oldLayout = layout,
++        .newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
++        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
++        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
++        .image = image.image,
++        .subresourceRange = range,
++    };
++    m_vk.vkCmdPipelineBarrier(commandBuffer, stage, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr,
++                              0, nullptr, 1, &toCopy);
++    const VkBufferImageCopy region = {
++        .imageSubresource = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .layerCount = 1},
++        .imageExtent = {m_extent.width, m_extent.height, 1},
++    };
++    m_vk.vkCmdCopyImageToBuffer(commandBuffer, image.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
++                                image.readback, 1, &region);
++    const VkBufferMemoryBarrier toHost = {
++        .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
++        .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
++        .dstAccessMask = VK_ACCESS_HOST_READ_BIT,
++        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
++        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
++        .buffer = image.readback,
++        .size = VK_WHOLE_SIZE,
++    };
++    m_vk.vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
++                              VK_PIPELINE_STAGE_HOST_BIT, 0, 0, nullptr, 1, &toHost, 0, nullptr);
++}
++
++bool DxgiTargetVk::present(uint32_t index) {
++    Image& image = m_images[index];
++    ComPtr<ID3D11Texture2D> buffer;
++    if (FAILED(m_swapChain->GetBuffer(0, IID_PPV_ARGS(&buffer)))) {
++        return false;
++    }
++    const D3D11_BOX picture = {
++        .left = 0,
++        .top = 0,
++        .front = 0,
++        .right = m_extent.width,
++        .bottom = m_extent.height,
++        .back = 1,
++    };
++    if (m_shares) {
++        m_d3dContext->CopySubresourceRegion(buffer.Get(), 0, 0, 0, 0, image.texture.Get(), 0,
++                                            &picture);
++    } else {
++        m_d3dContext->UpdateSubresource(buffer.Get(), 0, &picture, image.readbackData,
++                                        m_extent.width * kBytesPerPixel, 0);
++    }
++    m_d3dContext->End(image.copied.Get());
++    image.isCopying = true;
++
++    if (FAILED(m_swapChain->SetSourceSize(m_extent.width, m_extent.height))) {
++        return false;
++    }
++    if (!m_window) {
++        const DXGI_MATRIX_3X2_F toSquare = {
++            ._11 = kSide / m_imageSize.width,
++            ._22 = kSide / m_imageSize.height,
++        };
++        if (FAILED(m_swapChain->SetMatrixTransform(&toSquare))) {
++            return false;
++        }
++    }
++    const HRESULT result = m_swapChain->Present(1, 0);
++    if (FAILED(result)) {
++        GFXSTREAM_ERROR("Failed to present with DXGI: %lx.", result);
++        return false;
++    }
++    return true;
++}
++
++}  // namespace vk
++}  // namespace host
++}  // namespace gfxstream
++
++#endif  // _WIN32
+diff --git a/host/vulkan/dxgi_target_vk.h b/host/vulkan/dxgi_target_vk.h
+new file mode 100644
+index 0000000..26f63eb
+--- /dev/null
++++ b/host/vulkan/dxgi_target_vk.h
+@@ -0,0 +1,135 @@
++// Copyright 2026 The Android Open Source Project
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++// http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++#pragma once
++
++#ifdef _WIN32
++
++#include <d3d11.h>
++#include <dxgi1_3.h>
++#include <wrl/client.h>
++
++#include <memory>
++#include <vector>
++
++#include "debug_utils_helper.h"
++#include "goldfish_vk_dispatch.h"
++
++namespace gfxstream {
++namespace host {
++namespace vk {
++
++// Presents the display with a DXGI swapchain, in a window or in a DirectComposition surface.
++//
++// In a window, Windows stretches the last picture to the window as soon as it takes another size,
++// until the next picture has that size: the window never shows a picture of the former size, nor
++// what lies behind it.
++//
++// A composition surface is shown by another program inside its own window, as a part of it: that
++// window then moves, resizes and animates the display with the rest of its content, in the same
++// frames. The surface always shows the picture in a square of kSide by kSide units, whatever the
++// size of the picture: the program that shows it only scales that square to the place of the
++// display, and never needs to know the size of the pictures, which then change in step with what
++// they show.
++//
++// The images drawn by Vulkan are D3D11 textures when the device can share them, copied into the
++// swapchain. Otherwise the pictures travel through the memory of the computer.
++class DxgiTargetVk {
++   public:
++    static constexpr float kSide = 1000.0f;
++    static constexpr VkFormat kFormat = VK_FORMAT_B8G8R8A8_UNORM;
++
++    // Without a window, presents in a composition surface.
++    static std::unique_ptr<DxgiTargetVk> create(const VulkanDispatch& vk,
++                                                VkPhysicalDevice physicalDevice, VkDevice device,
++                                                uint32_t queueFamilyIndex,
++                                                DebugUtilsHelper debugUtils, HWND window);
++    ~DxgiTargetVk();
++
++    HWND getWindow() const { return m_window; }
++    // Valid in this process as long as this object lives.
++    HANDLE getSurfaceHandle() const { return m_surfaceHandle; }
++
++    // The size of the next pictures, which may grow the images. The queues must be idle.
++    bool setExtent(uint32_t width, uint32_t height);
++    VkExtent2D getExtent() const { return m_extent; }
++    size_t getImageCount() const { return m_images.size(); }
++    VkImage getImage(uint32_t index) const { return m_images[index].image; }
++    VkRenderPass getRenderPass(uint32_t index) const { return m_images[index].renderPass; }
++    VkFramebuffer getFramebuffer(uint32_t index) const { return m_images[index].framebuffer; }
++
++    // An image that the swapchain no longer reads.
++    uint32_t acquire();
++    // Ends the drawing of an image, which then is in `layout` after `stage` wrote it with `access`.
++    void recordRelease(VkCommandBuffer commandBuffer, uint32_t index, VkImageLayout layout,
++                       VkPipelineStageFlags stage, VkAccessFlags access);
++    // Shows an image once the commands that drew it completed.
++    bool present(uint32_t index);
++
++   private:
++    struct Image {
++        VkImage image = VK_NULL_HANDLE;
++        VkDeviceMemory memory = VK_NULL_HANDLE;
++        VkImageView view = VK_NULL_HANDLE;
++        VkRenderPass renderPass = VK_NULL_HANDLE;
++        VkFramebuffer framebuffer = VK_NULL_HANDLE;
++        // Shared with Vulkan.
++        Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
++        HANDLE textureHandle = nullptr;
++        // Memory of the computer that the picture goes through when nothing is shared.
++        VkBuffer readback = VK_NULL_HANDLE;
++        VkDeviceMemory readbackMemory = VK_NULL_HANDLE;
++        void* readbackData = nullptr;
++        // Ended once the swapchain copied the image, which Vulkan must not draw again before.
++        Microsoft::WRL::ComPtr<ID3D11Query> copied;
++        bool isCopying = false;
++    };
++
++    DxgiTargetVk(const VulkanDispatch& vk, VkPhysicalDevice physicalDevice, VkDevice device,
++                 uint32_t queueFamilyIndex, DebugUtilsHelper debugUtils, HWND window);
++    bool initialize();
++    bool createImages(uint32_t width, uint32_t height);
++    bool createImage(Image& image, uint32_t width, uint32_t height);
++    bool importTexture(Image& image, uint32_t width, uint32_t height);
++    bool createReadback(Image& image, uint32_t width, uint32_t height);
++    bool createTarget(Image& image, uint32_t width, uint32_t height);
++    void destroyImages();
++    uint32_t findMemoryType(uint32_t allowed, VkMemoryPropertyFlags wanted) const;
++
++    const VulkanDispatch& m_vk;
++    const VkPhysicalDevice m_physicalDevice;
++    const VkDevice m_device;
++    // Of the queue that draws the images.
++    const uint32_t m_queueFamilyIndex;
++    DebugUtilsHelper m_debugUtils;
++
++    Microsoft::WRL::ComPtr<ID3D11Device> m_d3dDevice;
++    Microsoft::WRL::ComPtr<ID3D11DeviceContext> m_d3dContext;
++    Microsoft::WRL::ComPtr<IDXGISwapChain2> m_swapChain;
++    const HWND m_window;
++    HANDLE m_surfaceHandle = nullptr;
++    // Whether Vulkan draws straight into textures of the D3D11 device.
++    bool m_shares = false;
++
++    std::vector<Image> m_images;
++    VkExtent2D m_imageSize = {};
++    VkExtent2D m_extent = {};
++    uint32_t m_next = 0;
++};
++
++}  // namespace vk
++}  // namespace host
++}  // namespace gfxstream
++
++#endif  // _WIN32

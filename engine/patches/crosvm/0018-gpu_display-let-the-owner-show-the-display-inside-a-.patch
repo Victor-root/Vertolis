@@ -1,0 +1,181 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Victor-root <65600486+Victor-root@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 02:11:54 +0100
+Subject: [PATCH 18/18] gpu_display: let the owner show the display inside a
+ window of its own
+
+WM_OWNER_COMPOSE has gfxstream draw the display in a composition
+surface, whose handle it returns, as large as the part of the display
+that is shown. The window of the scanout then stays hidden and only
+passes on the keys that the owner sends to it.
+
+The sub-window of gfxstream now covers what the window shows of the
+display, which Windows stretches with its proportions while the window
+takes another size.
+---
+ gpu_display/src/gpu_display_win/surface.rs    | 72 +++++++++++++++----
+ .../src/gpu_display_win/window_manager.rs     |  5 ++
+ 2 files changed, 64 insertions(+), 13 deletions(-)
+
+diff --git a/gpu_display/src/gpu_display_win/surface.rs b/gpu_display/src/gpu_display_win/surface.rs
+index 496c404..c161463 100644
+--- a/gpu_display/src/gpu_display_win/surface.rs
++++ b/gpu_display/src/gpu_display_win/surface.rs
+@@ -49,6 +49,7 @@ use super::window::GuiWindow;
+ use super::window::MessagePacket;
+ use super::window_manager::AppWindowManager as WindowManager;
+ use super::window_manager::KEEP_PROPORTIONS;
++use super::window_manager::WM_OWNER_COMPOSE;
+ use super::window_manager::WM_OWNER_FREEZE;
+ use super::window_manager::WM_OWNER_SHOW_AREA;
+ use super::window_message_processor::GeneralMessage;
+@@ -75,6 +76,7 @@ extern "C" {
+     );
+     fn gfxstream_backend_set_display_frame(x: c_int, y: c_int, width: c_int, height: c_int);
+     fn gfxstream_backend_set_display_frozen(frozen: c_int);
++    fn gfxstream_backend_set_composing(composing: c_int) -> *mut c_void;
+ }
+ 
+ // Updates the rectangle in the window's client area to which gfxstream renders.
+@@ -96,26 +98,32 @@ fn update_virtual_display_projection(
+         return;
+     }
+ 
+-    // gfxstream draws in a sub-window as large as the window, never larger: one as large as the
+-    // monitor could be shown in full screen by Windows or by the driver.
++    // gfxstream draws in a sub-window that covers what the window shows of the display, never
++    // more: Windows stretches its last picture to it while the window takes another size, which
++    // keeps its proportions, and one as large as the monitor could be shown in full screen by
++    // Windows or by the driver.
+     #[cfg(feature = "gfxstream_display")]
+     if !window_size.is_empty() {
++        let whole_window = Box2D::from_size(*window_size);
++        let shown = projection_box
++            .intersection(&whole_window)
++            .unwrap_or(whole_window);
+         // SAFETY: the `Window` object does not outlive the HWND, and no pointer is kept.
+         unsafe {
+             gfxstream_backend_set_display_frame(
+-                projection_box.min.x,
+-                projection_box.min.y,
++                projection_box.min.x - shown.min.x,
++                projection_box.min.y - shown.min.y,
+                 projection_box.width(),
+                 projection_box.height(),
+             );
+             gfxstream_backend_setup_window(
+                 window.handle() as *const c_void,
+-                0,
+-                0,
+-                window_size.width,
+-                window_size.height,
+-                window_size.width,
+-                window_size.height,
++                shown.min.x,
++                shown.min.y,
++                shown.width(),
++                shown.height(),
++                shown.width(),
++                shown.height(),
+             );
+         }
+     }
+@@ -151,6 +159,9 @@ pub struct Surface {
+     virtual_display_manager: VirtualDisplayManager,
+     /// Whether the user may only resize the window to the proportions of the part that it shows.
+     keeps_proportions: bool,
++    /// Whether the display is drawn in a composition surface of the owner, as large as the part of
++    /// the display that it shows, instead of in the window.
++    composes: bool,
+     #[allow(dead_code)]
+     gpu_main_display_tube: Option<Rc<Tube>>,
+     host_display: Arc<Mutex<HostDisplayWrapper>>,
+@@ -210,6 +221,7 @@ impl Surface {
+             .context(CONTEXT_MESSAGE)?,
+             virtual_display_manager,
+             keeps_proportions: false,
++            composes: false,
+             gpu_main_display_tube,
+             host_display,
+         })
+@@ -290,12 +302,42 @@ impl Surface {
+         let area = rect(x, y, width, height);
+         self.virtual_display_manager
+             .show_area((!area.is_empty()).then_some(area));
+-        match window.get_client_rect() {
+-            Ok(client) => self.update_host_viewport_size(window, &client.size),
++        self.update_viewport(window);
++    }
++
++    /// The pictures are as large as the window, or as the part of the display that a composition
++    /// surface shows.
++    fn update_viewport(&mut self, window: &GuiWindow) {
++        let shown = self
++            .virtual_display_manager
++            .shown_area()
++            .filter(|_| self.composes)
++            .map(|area| area.size.cast_unit());
++        match shown
++            .map(Ok)
++            .unwrap_or_else(|| window.get_client_rect().map(|client| client.size))
++        {
++            Ok(size) => self.update_host_viewport_size(window, &size),
+             Err(e) => error!("Failed to show another part of the display: {:?}", e),
+         }
+     }
+ 
++    /// Returns the handle of the composition surface, or 0.
++    #[cfg(feature = "gfxstream_display")]
++    fn compose(&mut self, window: &GuiWindow, wanted: bool) -> LRESULT {
++        // The first picture in the surface then already has its size.
++        self.composes = wanted;
++        self.update_viewport(window);
++        // SAFETY: trivially safe
++        let surface = unsafe { gfxstream_backend_set_composing(c_int::from(wanted)) };
++        if wanted && surface.is_null() {
++            error!("Failed to draw the display in a composition surface");
++            self.composes = false;
++            self.update_viewport(window);
++        }
++        surface as LRESULT
++    }
++
+     /// Called once when it is safe to assume all future messages targeting `window` will be
+     /// dispatched to this `Surface`.
+     fn on_message_dispatcher_attached(&mut self, window: &GuiWindow) {
+@@ -350,6 +392,10 @@ impl Surface {
+                 self.show_area(window, packet.w_param, packet.l_param)
+             }
+             #[cfg(feature = "gfxstream_display")]
++            WindowMessage::Other(packet) if packet.msg == WM_OWNER_COMPOSE => {
++                ret = Some(self.compose(window, packet.w_param != 0))
++            }
++            #[cfg(feature = "gfxstream_display")]
+             WindowMessage::Other(packet) if packet.msg == WM_OWNER_FREEZE => {
+                 // SAFETY: trivially safe
+                 unsafe { gfxstream_backend_set_display_frozen(c_int::from(packet.w_param != 0)) }
+@@ -413,7 +459,7 @@ impl Surface {
+             // "An application should return TRUE if it processes this message."
+             WindowPosMessage::WindowSizeChanging { .. } => return Some(TRUE as LRESULT),
+             WindowPosMessage::WindowSizeChanged { w_param, l_param }
+-                if w_param != SIZE_MINIMIZED =>
++                if w_param != SIZE_MINIMIZED && !self.composes =>
+             {
+                 self.on_host_viewport_change(window, l_param)
+             }
+diff --git a/gpu_display/src/gpu_display_win/window_manager.rs b/gpu_display/src/gpu_display_win/window_manager.rs
+index 8dca205..df426fb 100644
+--- a/gpu_display/src/gpu_display_win/window_manager.rs
++++ b/gpu_display/src/gpu_display_win/window_manager.rs
+@@ -79,6 +79,11 @@ pub(crate) const KEEP_PROPORTIONS: WPARAM = 1;
+ /// last frame of the guest, stretched to its size, while the guest lays itself out anew; with 0, it
+ /// shows the newest frame again.
+ pub(crate) const WM_OWNER_FREEZE: UINT = WM_APP + 33;
++/// Sent by the owner to the window of a scanout: with a `w_param` of 1, the display is drawn in a
++/// DirectComposition surface that the owner shows inside a window of its own, and this window, which
++/// stays hidden, only passes on the keys sent to it; with 0, the display is drawn in this window
++/// again. The result is the handle of the surface in this process, or 0 when there is none.
++pub(crate) const WM_OWNER_COMPOSE: UINT = WM_APP + 34;
+ 
+ /// Lets another program manage the window of each guest display.
+ pub(crate) struct AppWindowManager {
