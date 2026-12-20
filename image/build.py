@@ -520,6 +520,9 @@ def customize(partitions, gpu_driver, build_tools, debug, work):
         unpack(partitions, name, work) for name in ("system", "system_ext", "product", "vendor", "odm")
     )
     let_microg_pass(system, build_tools, work)
+    # The ARM translator shows it to ARM apps as /proc/cpuinfo, empty otherwise: the games made with Unity
+    # then see no processor and never end loading. It lists as many as the engine gives at most.
+    add_files(system, {"system/etc/berberis/cpuinfo.arm64.txt": HERE / "cpuinfo.arm64.txt"})
     remove(vendor, REMOVED_FROM_VENDOR)
     remove(system_ext, REMOVED_FROM_SYSTEM_EXT)
     remove(product, REMOVED_FROM_PRODUCT)
