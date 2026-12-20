@@ -17,7 +17,7 @@ class RequestHandler(
     private val sharing: NetworkSharing,
 ) {
 
-    private val pointer = Pointer(context, BackGuard(context, windows::showsPhone), windows::showsPhone)
+    private val pointer = Pointer(context, BackGuard(context, windows::showsPhone), windows::showsPhone, windows::showsGame)
     private val preferences = Preferences(context)
     private val manager = AppManager(context)
     private val adb = Adb(context)

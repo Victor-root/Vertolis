@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.om.OverlayManager
 import android.content.pm.ActivityInfo
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Rect
@@ -74,6 +75,10 @@ class DesktopWindows(private val context: Context) {
     @Volatile
     var packageInFront: String? = null
         private set
+
+    /** The displays that show a game in front, which expects fingers rather than a mouse. */
+    @Volatile
+    private var gameDisplays = emptySet<Int>()
 
     /** Called with the task that the user sees, the home screen included. */
     var taskListener: ((Int?) -> Unit)? = null
@@ -208,6 +213,8 @@ class DesktopWindows(private val context: Context) {
         apps.distinct().sumOf { DrawingTimes.read(SystemReport.lines("gfxinfo", it))?.images ?: 0 }
 
     fun showsPhone(display: Int) = phone == display
+
+    fun showsGame(display: Int) = display in gameDisplays
 
     /** Back to a single app on each display. The home screen comes first, so that no app opens a window. */
     fun hidePhone() {
@@ -347,6 +354,7 @@ class DesktopWindows(private val context: Context) {
         taskListener?.invoke(visibleTasks().firstOrNull()?.taskId)
         val visible = visibleApps().groupBy(DISPLAY::getInt)
         packageInFront = visible.values.firstOrNull()?.first()?.baseActivity?.packageName
+        gameDisplays = visible.filterValues { tasks -> isGame(tasks.first().baseActivity?.packageName) }.keys
         Journal.detail(Journal.Tag.WINDOW) {
             visible.values.flatten().joinToString(prefix = "visible: ") { "${it.taskId} ${it.topActivity?.flattenToShortString()}" }
         }
@@ -382,6 +390,13 @@ class DesktopWindows(private val context: Context) {
             .put("label", packages.getApplicationLabel(app))
             .put("portrait", isPortraitOnly(packageName))
             .put("icons", AppIcon.encode(packages.getApplicationIcon(app)))
+    }
+
+    private fun isGame(packageName: String?) = try {
+        packageName != null && context.packageManager
+            .getApplicationInfo(packageName, PackageManager.ApplicationInfoFlags.of(0)).category == ApplicationInfo.CATEGORY_GAME
+    } catch (_: PackageManager.NameNotFoundException) {
+        false
     }
 
     private fun isPortraitOnly(packageName: String): Boolean {

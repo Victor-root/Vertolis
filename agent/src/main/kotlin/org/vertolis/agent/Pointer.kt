@@ -17,6 +17,7 @@ class Pointer(
     private val context: Context,
     private val back: BackGuard,
     private val showsPhone: (Int) -> Boolean,
+    private val showsGame: (Int) -> Boolean,
 ) {
 
     private class State {
@@ -78,6 +79,15 @@ class Pointer(
             if (state.keys and key != 0 || keys and key == 0) continue
             val isFirst = buttons(state.keys) == 0
             if (isFirst) leave(display, x, y)
+            // Games are made for fingers, and many ignore a mouse.
+            if (isFirst && key == KEY_LEFT_BUTTON && showsGame(display)) {
+                state.keys = state.keys and MODIFIERS.inv() or (keys and MODIFIERS) or key
+                state.downTime = SystemClock.uptimeMillis()
+                state.gesture = Gesture.FINGER_DRAG
+                Probe.acted("click")
+                touch(display, state, MotionEvent.ACTION_DOWN, x, y)
+                continue
+            }
             state.keys = state.keys and MODIFIERS.inv() or (keys and MODIFIERS) or key
             if (isFirst) {
                 state.downTime = SystemClock.uptimeMillis()
