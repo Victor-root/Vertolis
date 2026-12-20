@@ -423,6 +423,12 @@
   <data name="SharedNetwork_True" xml:space="preserve">
     <value>Shared with the PC</value>
   </data>
+  <data name="FirewallRefused" xml:space="preserve">
+    <value>Other devices cannot reach Android until an administrator lets them through the Windows firewall.</value>
+  </data>
+  <data name="FirewallFailed" xml:space="preserve">
+    <value>The Windows firewall could not be changed.</value>
+  </data>
   <data name="SettingsDevelopers" xml:space="preserve">
     <value>Developers</value>
   </data>

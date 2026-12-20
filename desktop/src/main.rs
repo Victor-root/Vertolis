@@ -13,6 +13,7 @@ mod clipboard;
 mod desktop;
 mod disk;
 mod engine;
+mod firewall;
 mod format;
 mod hardware;
 mod home;
@@ -52,7 +53,7 @@ use text::Text;
 use windows::Win32::System::Console::ATTACH_PARENT_PROCESS;
 use windows::Win32::System::Console::AttachConsole;
 
-const USAGE: &str = "usage: vertolis phone | launch <package> | install <file> | uninstall <package> | apps | journal [tag...] | status | stop | register | unregister | check";
+const USAGE: &str = "usage: vertolis phone | launch <package> | install <file> | uninstall <package> | apps | journal [tag...] | status | stop | register | unregister | check | firewall check|open|close";
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
@@ -61,12 +62,15 @@ async fn main() -> ExitCode {
     let has_output = !std::io::stdout().as_raw_handle().is_null()
         // SAFETY: trivially safe, it fails when there is none.
         || unsafe { AttachConsole(ATTACH_PARENT_PROCESS) }.is_ok();
-    match run().await {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    // The programs that change the firewall read the exit code.
+    let is_quiet = arguments.first().is_some_and(|command| command == "firewall");
+    match run(&arguments).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             if has_output {
                 eprintln!("{e:#}");
-            } else {
+            } else if !is_quiet {
                 shell::show_error(&format!("{e:#}"));
             }
             ExitCode::FAILURE
@@ -74,8 +78,7 @@ async fn main() -> ExitCode {
     }
 }
 
-async fn run() -> Result<()> {
-    let arguments: Vec<String> = std::env::args().skip(1).collect();
+async fn run(arguments: &[String]) -> Result<()> {
     let request = match arguments
         .iter()
         .map(String::as_str)
@@ -96,6 +99,7 @@ async fn run() -> Result<()> {
         ["unregister"] => return unregister(),
         ["check"] if hypervisor::is_available() => return Ok(()),
         ["check"] => bail!(Text::NoVirtualization.localized()),
+        ["firewall", command] => return change_firewall(command),
         ["apps"] => Request::Apps,
         ["journal", tags @ ..] => {
             let wanted = Wanted {
@@ -113,6 +117,18 @@ async fn run() -> Result<()> {
     };
     println!("{:#}", client::send(&request).await?);
     Ok(())
+}
+
+/// `open` and `close` need an administrator. `check` fails if the firewall keeps the devices out.
+fn change_firewall(command: &str) -> Result<()> {
+    shell::initialize()?;
+    match command {
+        "check" if firewall::is_open()? => Ok(()),
+        "check" => bail!("the firewall keeps the devices of the network out"),
+        "open" => firewall::open(),
+        "close" => firewall::close(),
+        _ => bail!(USAGE),
+    }
 }
 
 /// Removes every trace of Vertolis and its apps outside its own files.

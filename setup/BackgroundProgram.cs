@@ -81,9 +81,11 @@ internal sealed class BackgroundProgram : IAsyncDisposable
 
     public ValueTask DisposeAsync() => pipe.DisposeAsync();
 
+    public static string Program { get; } =
+        Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "vertolis.exe"));
+
     private static void StartProgram(params string[] arguments)
     {
-        var program = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "vertolis.exe"));
-        using var _ = Process.Start(new ProcessStartInfo(program, arguments) { CreateNoWindow = true });
+        using var _ = Process.Start(new ProcessStartInfo(Program, arguments) { CreateNoWindow = true });
     }
 }

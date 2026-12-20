@@ -238,6 +238,25 @@ begin
   RestartNeeded := Code = RESTART_REQUIRED;
 end;
 
+{ The firewall lets the devices of the network through to Android only with the consent of an administrator. }
+procedure ChangeFirewall(const Command: String);
+var
+  Code: Integer;
+begin
+  ShellExec('runas', ExpandConstant('{app}\vertolis.exe'), 'firewall ' + Command, '', SW_HIDE,
+    ewWaitUntilTerminated, Code);
+end;
+
+{ An earlier version shared the network without asking. }
+procedure OpenFirewallIfShared;
+var
+  Settings: AnsiString;
+begin
+  if LoadStringFromFile(ExpandConstant('{localappdata}\Vertolis\settings.json'), Settings)
+    and (Pos('"shared_network": true', Settings) > 0) and not Vertolis('firewall check') then
+    ChangeFirewall('open');
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Settings: String;
@@ -251,6 +270,7 @@ begin
     SaveStringToFile(Settings, '{"detailed_journal": true}', False);
   end;
   Vertolis('register');
+  OpenFirewallIfShared;
 end;
 
 function NeedRestart: Boolean;
@@ -264,6 +284,8 @@ begin
   begin
     EndVertolis;
     Vertolis('unregister');
+    if Vertolis('firewall check') then
+      ChangeFirewall('close');
   end;
   if (CurUninstallStep = usPostUninstall)
     and (SuppressibleMsgBox(CustomMessage('DeleteData'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES) then

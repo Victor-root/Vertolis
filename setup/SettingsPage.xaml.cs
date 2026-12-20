@@ -59,11 +59,16 @@ internal sealed partial class SettingsPage : Page
         AddSwitch("\uE72E", "Root", "root");
 
         AddSection("SettingsNetwork");
-        AddChoice("\uE774", "SharedNetwork", "shared_network",
-        [
-            new Choice(false, Texts.Get("SharedNetwork_False")),
-            new Choice(true, Texts.Get("SharedNetwork_True")),
-        ]);
+        AddChoice(
+            "\uE774",
+            "SharedNetwork",
+            "shared_network",
+            new ChoiceList(
+                [
+                    new Choice(false, Texts.Get("SharedNetwork_False")),
+                    new Choice(true, Texts.Get("SharedNetwork_True")),
+                ],
+                ShareNetwork));
 
         AddSection("SettingsDevelopers");
         AddSwitch("\uE943", "Adb", "adb");
@@ -108,6 +113,24 @@ internal sealed partial class SettingsPage : Page
             Read();
         }
     };
+
+    /// <summary>The devices of the network reach Android only through the firewall of Windows.</summary>
+    private async void ShareNetwork(JsonNode? isShared)
+    {
+        try
+        {
+            if ((bool)isShared!)
+            {
+                await Firewall.OpenAsync();
+            }
+            Saver("shared_network")(isShared);
+        }
+        catch (Exception e)
+        {
+            ShowFailure(e);
+            Read();
+        }
+    }
 
     private void ShowFailure(Exception e)
     {
