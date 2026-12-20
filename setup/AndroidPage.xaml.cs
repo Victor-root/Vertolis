@@ -46,8 +46,6 @@ internal sealed partial class AndroidPage : Page
     /// <summary>Above the page, for the shadow of the drawn frame.</summary>
     private static readonly Vector3 Lifted = new(0, 0, 48);
     private const string FramesFolder = "ms-appx:///Assets/Frames/";
-    /// <summary>How far the drawn corners of Android reach past the cut of its window, in pixels.</summary>
-    private const int CornerOverlap = 2;
     private readonly Dictionary<string, BitmapImage> frames = [];
     /// <summary>The picture over the screen, if any, which Android draws too.</summary>
     private string? cover;
@@ -107,6 +105,7 @@ internal sealed partial class AndroidPage : Page
         OpenInWindowText.Text = Texts.Get("OpenInWindow");
         ToolTipService.SetToolTip(OpenInWindow, Texts.Get("OpenInWindow"));
         ShowHere.Content = Texts.Get("ShowHere");
+        AutomationProperties.SetName(Phone, Texts.Get("PhoneScreen"));
         Controls.Height = ControlsHeight;
         ControlsRow.Margin = new Thickness(0, ControlsGap, 0, 0);
         foreach (var button in ControlButtons.Children.OfType<Button>())
@@ -133,22 +132,13 @@ internal sealed partial class AndroidPage : Page
     }
 
     /// <summary>The main window, as Windows knows it.</summary>
-    public nint Host { get; set; }
+    private nint host;
 
-    /// <summary>Where the screen is, from the corner of the inside of the main window, in pixels.</summary>
-    public OwnedWindows.Rectangle? Screen =>
-        place?["screen"] is JsonObject screen
-            ? new((int)screen["x"]!, (int)screen["y"]!, (int)screen["width"]!, (int)screen["height"]!)
-            : null;
-
-    /// <summary>When the screen takes another place or size.</summary>
-    public event Action? ScreenMoved;
-
-    /// <summary>The background program lays the phone over its place again, which it may have left.</summary>
-    public void ReportPlaceAgain()
+    /// <summary>The page shows the phone in the main window.</summary>
+    public void ShowIn(nint window)
     {
-        reportedPlace = null;
-        ReportPlace();
+        host = window;
+        PhoneScreen.Follow(window, Phone, PhoneSurface);
     }
 
     /// <summary>Until the background program knows where the screen is, so that Android opens there.</summary>
@@ -295,12 +285,7 @@ internal sealed partial class AndroidPage : Page
     /// <summary>Sends the newest place, one after the other so that none overtakes another.</summary>
     private async void ReportPlace()
     {
-        var former = Screen;
-        place = isShown && Host != 0 && XamlRoot is { } root ? Place(root.RasterizationScale) : null;
-        if (Screen != former)
-        {
-            ScreenMoved?.Invoke();
-        }
+        place = isShown && host != 0 && XamlRoot is { } root ? Place(root.RasterizationScale) : null;
         if (isReporting)
         {
             return;
@@ -324,30 +309,18 @@ internal sealed partial class AndroidPage : Page
         isReporting = false;
     }
 
-    /// <param name="container">Its corner is the origin, the one of the window if none.</param>
-    private static JsonObject Within(FrameworkElement element, UIElement? container, double scale)
-    {
-        var bounds = element.TransformToVisual(container)
-            .TransformBounds(new Windows.Foundation.Rect(0, 0, element.ActualWidth, element.ActualHeight));
-        return new JsonObject
-        {
-            ["x"] = (int)Math.Round(bounds.X * scale),
-            ["y"] = (int)Math.Round(bounds.Y * scale),
-            ["width"] = (int)Math.Round(bounds.Width * scale),
-            ["height"] = (int)Math.Round(bounds.Height * scale),
-        };
-    }
-
-    /// <summary>In pixels from the corner of the inside of the main window.</summary>
+    /// <summary>The size of the screen in pixels, and what Android draws over it.</summary>
     private JsonObject Place(double scale)
     {
         var radius = (int)Math.Round(Display.CornerRadius.TopLeft * scale);
         return new JsonObject
         {
-            ["window"] = Host,
-            ["screen"] = Within(Display, null, scale),
-            ["visible"] = Within(Scroller, null, scale),
-            ["radius"] = hasDrawnCorners ? Math.Max(0, radius - CornerOverlap) : radius,
+            ["window"] = host,
+            ["screen"] = new JsonObject
+            {
+                ["width"] = (int)Math.Round(Display.ActualWidth * scale),
+                ["height"] = (int)Math.Round(Display.ActualHeight * scale),
+            },
             ["cover"] = (cover, hasDrawnCorners) switch
             {
                 ({ } picture, _) => new JsonObject { ["picture"] = picture },

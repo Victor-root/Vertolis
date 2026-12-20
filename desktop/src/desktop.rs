@@ -65,10 +65,9 @@ use crate::clipboard;
 use crate::clipboard::Copied;
 use crate::format::Shape;
 use crate::format::fit;
-use crate::home;
 use crate::home::Follower;
 use crate::home::Home;
-use crate::home::Still;
+use crate::home::Surface;
 use crate::keyboard::layout_of;
 use crate::placement::Placement;
 use crate::placement::Placements;
@@ -88,12 +87,18 @@ const WM_WHEEL: u32 = WM_APP + 4;
 const WM_KEYBOARD_CHANGED: u32 = WM_APP + 5;
 const WM_CHARACTER: u32 = WM_APP + 6;
 const WM_RESIZING: u32 = WM_APP + 7;
+// Sent by the page of the main window that shows the phone, with the same numbers as `WM_POINTER` and
+// `WM_WHEEL`, the place being in pixels of the screen of the phone in the page.
+const WM_HOME_POINTER: u32 = WM_APP + 8;
+const WM_HOME_WHEEL: u32 = WM_APP + 9;
 /// What the engine sends with the names of files, one on each line.
 const FILES_DROPPED: usize = 1;
 // Sent to the engine.
 const WM_SHOW_PART: u32 = WM_APP + 32;
 /// With 1, the window keeps the last picture of Android, stretched, until it gets 0.
 const WM_FREEZE: u32 = WM_APP + 33;
+/// With 1, the engine draws in a composition surface whose handle it returns, with 0 in the window.
+const WM_COMPOSE: u32 = WM_APP + 34;
 /// With `WM_SHOW_PART`, the user may only resize the window to the proportions of the part.
 const KEEP_PROPORTIONS: usize = 1;
 // Sent by this program to its own window.
@@ -257,8 +262,6 @@ enum Command {
     SetHome(Option<Home>),
     /// Whether the window of the display shows in the main window of Vertolis.
     Embed(u32, bool),
-    /// Whether Android veils the picture of the display.
-    Veil(u32, bool),
 }
 
 pub struct Desktop {
@@ -280,7 +283,7 @@ impl Desktop {
             .name("desktop".into())
             .spawn(move || {
                 let thread = WindowThread {
-                    events,
+                    events: events.clone(),
                     commands: command_receiver,
                     ready_to_end: end_receiver,
                     half_character: Cell::new(None),
@@ -293,7 +296,7 @@ impl Desktop {
                         waiting: None,
                         home: None,
                         follower: None,
-                        lent: None,
+                        events,
                     }),
                 };
                 thread.run(&started_sender);
@@ -355,11 +358,6 @@ impl Desktop {
         self.send(Command::SetHome(home));
     }
 
-    /// While Android veils its picture, the window may take another shape at once.
-    pub fn veil(&self, display: u32, veiled: bool) {
-        self.send(Command::Veil(display, veiled));
-    }
-
     /// Takes effect the next time that the window is shown.
     pub fn embed(&self, display: u32, embedded: bool) {
         self.send(Command::Embed(display, embedded));
@@ -416,6 +414,32 @@ fn android_density(windows_dpi: u32) -> u32 {
 
 fn window(handle: isize) -> HWND {
     HWND(handle as *mut _)
+}
+
+fn home_area(home: &Home) -> Area {
+    Area {
+        width: home.screen.width.max(0) as u32,
+        height: home.screen.height.max(0) as u32,
+        density: android_density(home.dpi()),
+    }
+}
+
+/// Has the engine draw in a composition surface, which it returns, or in its window again.
+fn compose(engine: HWND, wanted: bool) -> Option<Surface> {
+    let mut surface = 0;
+    // SAFETY: `surface` outlives the call, and the message carries no pointer.
+    let answered = unsafe {
+        SendMessageTimeoutW(
+            engine,
+            WM_COMPOSE,
+            WPARAM(usize::from(wanted)),
+            LPARAM(0),
+            SMTO_ABORTIFHUNG,
+            MESSAGE_TIMEOUT_MS,
+            Some(&mut surface),
+        )
+    };
+    Surface::new(engine, surface as isize).filter(|_| answered.0 != 0)
 }
 
 thread_local! {
@@ -487,9 +511,13 @@ impl WindowThread {
             WM_CLOSE_REQUESTED => {
                 let _ = self.events.send(Event::CloseRequested { display });
             }
-            WM_POINTER | WM_WHEEL => {
+            WM_POINTER | WM_WHEEL | WM_HOME_POINTER | WM_HOME_WHEEL => {
                 let [x, y, third, fourth] = [0, 16, 32, 48].map(|shift| (lparam.0 >> shift) as i16);
-                let is_wheel = message == WM_WHEEL;
+                let (x, y) = match message {
+                    WM_HOME_POINTER | WM_HOME_WHEEL => self.windows.borrow().in_part(display, x, y),
+                    _ => (x, y),
+                };
+                let is_wheel = matches!(message, WM_WHEEL | WM_HOME_WHEEL);
                 let pointer = Pointer {
                     display,
                     x,
@@ -619,7 +647,6 @@ impl WindowThread {
             return;
         }
         match event {
-            EVENT_OBJECT_LOCATIONCHANGE => windows.follow_home(false),
             // The phone that it shows stretches until the user lets it go, as in a window of its own.
             EVENT_SYSTEM_MOVESIZESTART | EVENT_SYSTEM_MOVESIZEEND => {
                 let started = event == EVENT_SYSTEM_MOVESIZESTART;
@@ -642,7 +669,12 @@ impl WindowThread {
         let is_ours = windows
             .displays
             .values()
-            .any(|entry| entry.handle == Some(front.0 as isize));
+            .any(|entry| entry.handle == Some(front.0 as isize))
+            || windows
+                .home
+                .as_ref()
+                .is_some_and(|home| home.window == front.0 as isize)
+                && windows.displays.values().any(DisplayWindow::is_at_home);
         self.is_in_front.store(is_ours, Ordering::Relaxed);
         if is_ours {
             self.share_clipboard(front);
@@ -752,12 +784,20 @@ struct DisplayWindow {
     maximized: bool,
     /// Shown in the main window of Vertolis, see `home`.
     embedded: bool,
-    /// Whether it may be seen there. Windows hides it with the main window, which says nothing of that.
+    /// Whether it may be seen there, once Android has laid it out.
     revealed: bool,
-    /// Android veils its picture, which may then take another shape in sight.
-    veiled: bool,
-    /// Over its place in the main window, while its window takes another size out of sight.
-    still: Option<Still>,
+    /// What the engine draws in instead of its window, while embedded.
+    surface: Option<Surface>,
+    /// The main window that has the surface.
+    given_to: Option<isize>,
+    /// The size of the part of the display that the window shows.
+    part: Option<(u16, u16)>,
+}
+
+impl DisplayWindow {
+    fn is_at_home(&self) -> bool {
+        self.embedded && self.revealed && self.app.is_some()
+    }
 }
 
 struct Windows {
@@ -766,8 +806,7 @@ struct Windows {
     waiting: Option<WaitingWindow>,
     home: Option<Home>,
     follower: Option<Follower>,
-    /// The main window whose page lent the phone out, to tell once it is back.
-    lent: Option<isize>,
+    events: UnboundedSender<Event>,
 }
 
 /// The window that an app will have, before Android can draw in it.
@@ -795,14 +834,14 @@ impl Windows {
     fn execute(&mut self, command: Command) {
         match command {
             Command::Show(display, app, area) => {
-                if let Some(handle) = self.show(display, app, true) {
-                    let _ = area.send(Area::of(handle));
+                if let Some(shown) = self.show(display, app, true) {
+                    let _ = area.send(shown);
                 }
             }
             Command::Prepare(display, app, area) => {
                 self.hide(display);
-                if let Some(handle) = self.show(display, app, false) {
-                    let _ = area.send(Area::of(handle));
+                if let Some(shown) = self.show(display, app, false) {
+                    let _ = area.send(shown);
                 }
             }
             Command::Reveal(display) => {
@@ -810,16 +849,15 @@ impl Windows {
                     && let Some(handle) = entry.handle.map(window)
                 {
                     entry.revealed = true;
-                    match (&self.home, entry.embedded) {
-                        (Some(home), true) => home.attach(handle, true, entry.veiled),
-                        (None, true) => {}
-                        (_, false) => show(handle, entry.maximized),
+                    if entry.embedded {
+                        self.show_at_home(display);
+                    } else {
+                        show(handle, entry.maximized);
                     }
-                    // Under the window, which now covers it.
-                    entry.still = None;
                 }
             }
             Command::ShowPart(display, part) => {
+                self.displays.entry(display).or_default().part = part.map(|part| (part.width, part.height));
                 // The place comes first, and is always the corner.
                 let packed = part.map_or(0, |part| {
                     u64::from(part.height) << 48 | u64::from(part.width) << 32
@@ -861,17 +899,13 @@ impl Windows {
                 self.displays.clear();
             }
             Command::SetHome(home) => self.set_home(home),
-            Command::Veil(display, veiled) => self.displays.entry(display).or_default().veiled = veiled,
             Command::Embed(display, embedded) => {
                 let entry = self.displays.entry(display).or_default();
-                if std::mem::replace(&mut entry.embedded, embedded)
-                    && !embedded
-                    && let Some(handle) = entry.handle.map(window)
-                {
-                    entry.still = None;
-                    home::detach(handle);
+                if std::mem::replace(&mut entry.embedded, embedded) && !embedded {
                     // Its place in the main window says nothing of where its own window goes.
                     entry.app = None;
+                    entry.revealed = false;
+                    self.leave_home(display);
                 }
             }
         }
@@ -879,14 +913,25 @@ impl Windows {
 
     fn set_home(&mut self, home: Option<Home>) {
         let home = home.filter(Home::exists);
-        if self.home.as_ref().map(|home| home.window) != home.as_ref().map(|home| home.window) {
-            self.follower = home
+        let former = std::mem::replace(&mut self.home, home);
+        let window = self.home.as_ref().map(|home| home.window);
+        if former.as_ref().map(|home| home.window) != window {
+            self.follower = self
+                .home
                 .as_ref()
                 .and_then(|home| Follower::new(home, Some(home_changed)));
         }
-        let appears = self.home.is_none();
-        self.home = home;
-        self.follow_home(appears);
+        let former_area = former.as_ref().map(home_area);
+        let area = self.home.as_ref().map(home_area);
+        for display in self.embedded() {
+            // A page that comes back has nothing to show yet.
+            if self.displays[&display].given_to != window {
+                self.show_at_home(display);
+            }
+            if let Some(area) = area.filter(|area| former_area != Some(*area)) {
+                let _ = self.events.send(Event::Resized { display, area });
+            }
+        }
     }
 
     /// The displays shown in the main window.
@@ -898,46 +943,64 @@ impl Windows {
         embedded.map(|(display, _)| *display).collect()
     }
 
-    /// Lays the windows over their place, or hides them while the main window has none. Those that
-    /// are hidden while Android draws them anew stay so.
-    fn follow_home(&mut self, appears: bool) {
-        if let Some(home) = self.home.as_ref().filter(|home| home.is_lent()) {
-            self.lent = Some(home.window);
-            return;
+    /// Where the page shows the phone, the place of a pointer in its part of the display.
+    fn in_part(&self, display: u32, x: i16, y: i16) -> (i16, i16) {
+        let part = self.displays.get(&display).and_then(|entry| entry.part);
+        match (part, &self.home) {
+            (Some((width, height)), Some(home)) if home.screen.width > 0 && home.screen.height > 0 => {
+                let scale =
+                    |place: i16, part: u16, screen: i32| (i32::from(place) * i32::from(part) / screen) as i16;
+                (
+                    scale(x, width, home.screen.width),
+                    scale(y, height, home.screen.height),
+                )
+            }
+            _ => (x, y),
         }
-        for entry in self
-            .displays
-            .values_mut()
-            .filter(|entry| entry.embedded && entry.app.is_some())
-        {
-            let Some(handle) = entry.handle.map(window) else {
-                continue;
-            };
-            match &self.home {
-                Some(home) if home.is_minimized() => {}
-                Some(home) => {
-                    // Until Android has laid the phone out at its new size, which reveals it.
-                    // SAFETY: trivially safe
-                    if entry.revealed && home.resizes(handle) && unsafe { IsWindowVisible(handle) }.as_bool()
-                    {
-                        entry.still = entry.still.take().or_else(|| Still::take(handle, home));
-                        entry.revealed = false;
-                    }
-                    if let Some(still) = &entry.still {
-                        still.lay(home);
-                    }
-                    home.attach(handle, appears || entry.revealed, entry.veiled);
-                }
-                None => {
-                    entry.still = None;
-                    // SAFETY: trivially safe
-                    let _ = unsafe { ShowWindow(handle, SW_HIDE) };
-                }
+    }
+
+    /// Has the engine draw the display in the main window, which shows it once Android has laid it out.
+    /// Its own window stays hidden, and takes the keys from the page.
+    fn show_at_home(&mut self, display: u32) {
+        let Some(home) = &self.home else {
+            return;
+        };
+        let Some(entry) = self.displays.get_mut(&display) else {
+            return;
+        };
+        let Some(handle) = entry.handle.map(window) else {
+            return;
+        };
+        // SAFETY: trivially safe
+        let _ = unsafe { ShowWindow(handle, SW_HIDE) };
+        if entry.surface.is_none() {
+            entry.surface = compose(handle, true);
+            entry.given_to = None;
+            if entry.surface.is_none() {
+                log::error!("the engine cannot draw display {display} in the main window");
             }
         }
-        if let Some(lent) = self.lent.take() {
-            Home::take_back(lent);
+        let surface = entry.surface.filter(|_| entry.given_to != Some(home.window));
+        let shown = entry.is_at_home().then_some(handle);
+        if home.show(shown, surface) && surface.is_some() {
+            entry.given_to = Some(home.window);
         }
+    }
+
+    /// The engine draws in the window of the display again, which the page no longer shows.
+    fn leave_home(&mut self, display: u32) {
+        let Some(entry) = self.displays.get_mut(&display) else {
+            return;
+        };
+        if let Some(home) = &self.home {
+            home.show(None, None);
+        }
+        if entry.surface.take().is_some()
+            && let Some(handle) = entry.handle.map(window)
+        {
+            compose(handle, false);
+        }
+        entry.given_to = None;
     }
 
     /// Leaves the place of the window to the app.
@@ -953,7 +1016,8 @@ impl Windows {
         let _ = unsafe { DestroyWindow(handle) };
     }
 
-    fn show(&mut self, display: u32, app: Presentation, reveal: bool) -> Option<HWND> {
+    /// Returns the area that Android must fill.
+    fn show(&mut self, display: u32, app: Presentation, reveal: bool) -> Option<Area> {
         let Some(handle) = self.handle(display) else {
             self.displays.entry(display).or_default().app = Some(app);
             return None;
@@ -973,22 +1037,16 @@ impl Windows {
             self.save_placement(display);
         }
         set_title(handle, &app.label);
-        if let Some(veiled) = self
-            .displays
-            .get(&display)
-            .filter(|entry| entry.embedded)
-            .map(|entry| entry.veiled)
-        {
-            match &self.home {
-                Some(home) => home.attach(handle, reveal, veiled),
-                // SAFETY: trivially safe
-                None => drop(unsafe { ShowWindow(handle, SW_HIDE) }),
-            }
-            if let Some(entry) = self.displays.get_mut(&display) {
-                entry.app = Some(app);
-                entry.revealed = reveal;
-            }
-            return Some(handle);
+        if let Some(entry) = self.displays.get_mut(&display).filter(|entry| entry.embedded) {
+            entry.app = Some(app);
+            entry.revealed = reveal;
+            self.show_at_home(display);
+            let Some(area) = self.home.as_ref().map(home_area) else {
+                return Some(Area::of(handle));
+            };
+            // As a window would tell when it takes the place, which lifts what veils the display.
+            let _ = self.events.send(Event::Resized { display, area });
+            return Some(area);
         }
         set_identity(handle, &app);
         set_theme(handle);
@@ -1015,7 +1073,7 @@ impl Windows {
         if reveal {
             show(handle, maximized);
         }
-        Some(handle)
+        Some(Area::of(handle))
     }
 
     fn hide(&mut self, display: u32) {
@@ -1023,10 +1081,14 @@ impl Windows {
         if let Some(entry) = self.displays.get_mut(&display) {
             entry.app = None;
             entry.revealed = false;
-            entry.still = None;
             if let Some(handle) = entry.handle {
                 // SAFETY: trivially safe
                 let _ = unsafe { ShowWindow(window(handle), SW_HIDE) };
+            }
+            if entry.embedded
+                && let Some(home) = &self.home
+            {
+                home.show(None, None);
             }
         }
     }

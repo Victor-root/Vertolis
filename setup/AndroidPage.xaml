@@ -104,7 +104,26 @@
                                     VerticalAlignment="Bottom"
                                     Orientation="Horizontal"
                                     Spacing="14" />
-                                <!--  The engine lays Android over this screen when it shows here.  -->
+                                <!--  Android, drawn by the engine in a surface of this page, which passes the mouse and the keys on.  -->
+                                <ContentControl
+                                    x:Name="Phone"
+                                    HorizontalContentAlignment="Stretch"
+                                    VerticalContentAlignment="Stretch"
+                                    AllowDrop="True"
+                                    IsTabStop="True"
+                                    UseSystemFocusVisuals="False"
+                                    Visibility="Collapsed">
+                                    <Grid AllowDrop="True" Background="Transparent">
+                                        <!--  The surface always shows Android in a square of this size, scaled to the screen. Dropped files would not reach the page over it.  -->
+                                        <Canvas>
+                                            <SwapChainPanel
+                                                x:Name="PhoneSurface"
+                                                IsHitTestVisible="False"
+                                                Width="1000"
+                                                Height="1000" />
+                                        </Canvas>
+                                    </Grid>
+                                </ContentControl>
                                 <Grid
                                     x:Name="Notice"
                                     Background="#C7101413"

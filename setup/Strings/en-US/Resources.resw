@@ -504,6 +504,9 @@
   <data name="OpenInWindow" xml:space="preserve">
     <value>Open in a window</value>
   </data>
+  <data name="PhoneScreen" xml:space="preserve">
+    <value>Screen of Android</value>
+  </data>
   <data name="ShowHere" xml:space="preserve">
     <value>Show here</value>
   </data>

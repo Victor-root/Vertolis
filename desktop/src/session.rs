@@ -479,7 +479,6 @@ impl Session {
         }
         let is_veiled = on && veiled.is_ok();
         self.phone_veiled.set(is_veiled);
-        self.desktop.veil(MAIN_DISPLAY, is_veiled);
         is_veiled
     }
 
