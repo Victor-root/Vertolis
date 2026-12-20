@@ -9,7 +9,7 @@ Subject: [PATCH 14/18] gpu_display: give the files dropped on a window to its
  1 file changed, 50 insertions(+)
 
 diff --git a/gpu_display/src/gpu_display_win/window_manager.rs b/gpu_display/src/gpu_display_win/window_manager.rs
-index 99a5da4..c3271b1 100644
+index a6a11c5..332c5d7 100644
 --- a/gpu_display/src/gpu_display_win/window_manager.rs
 +++ b/gpu_display/src/gpu_display_win/window_manager.rs
 @@ -2,6 +2,7 @@
@@ -67,7 +67,7 @@ index 99a5da4..c3271b1 100644
              WM_CHAR if (packet.l_param >> 16) & 0xff == 0 => {
                  self.notify_owner(window, WM_OWNER_CHARACTER, packet.w_param as LPARAM)
              }
-@@ -245,6 +259,42 @@ impl AppWindowManager {
+@@ -247,6 +261,42 @@ impl AppWindowManager {
          self.post_to_owner(message, source, packed as LPARAM);
      }
  

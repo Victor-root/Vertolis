@@ -11,11 +11,12 @@ import android.view.MotionEvent
 /** What the desktop does in Android, as if the user touched it. */
 object Input {
 
-    /** The buttons of a phone, which the desktop draws under the whole phone. */
+    /** The buttons of a phone, which the desktop draws under the whole phone and the mouse stands for. */
     private val BUTTONS = mapOf(
         "back" to KeyEvent.KEYCODE_BACK,
         "home" to KeyEvent.KEYCODE_HOME,
         "recents" to KeyEvent.KEYCODE_APP_SWITCH,
+        "notifications" to KeyEvent.KEYCODE_NOTIFICATION,
         "volume_down" to KeyEvent.KEYCODE_VOLUME_DOWN,
         "volume_up" to KeyEvent.KEYCODE_VOLUME_UP,
         "power" to KeyEvent.KEYCODE_POWER,

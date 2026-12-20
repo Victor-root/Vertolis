@@ -271,7 +271,7 @@ index d2db962..29cc45d 100644
 +    }
  }
 diff --git a/gpu_display/src/gpu_display_win/window_manager.rs b/gpu_display/src/gpu_display_win/window_manager.rs
-index 4f81daf..99a5da4 100644
+index dc095fd..a6a11c5 100644
 --- a/gpu_display/src/gpu_display_win/window_manager.rs
 +++ b/gpu_display/src/gpu_display_win/window_manager.rs
 @@ -9,6 +9,8 @@ use anyhow::Result;
@@ -368,7 +368,7 @@ index 4f81daf..99a5da4 100644
          let keys = LOWORD(packet.w_param as u32);
          let place = point2(GET_X_LPARAM(packet.l_param), GET_Y_LPARAM(packet.l_param));
          match packet.msg {
-@@ -152,7 +188,10 @@ impl AppWindowManager {
+@@ -154,7 +190,10 @@ impl AppWindowManager {
                      WM_MOUSEWHEEL => (0, delta),
                      _ => (delta, 0),
                  };
@@ -380,7 +380,7 @@ index 4f81daf..99a5da4 100644
                      Ok(place) => self.notify_owner_of_pointer(
                          window,
                          WM_OWNER_WHEEL,
-@@ -165,6 +204,7 @@ impl AppWindowManager {
+@@ -167,6 +206,7 @@ impl AppWindowManager {
              }
              _ => return false,
          }
@@ -388,7 +388,7 @@ index 4f81daf..99a5da4 100644
          self.notify_owner_of_pointer(
              window,
              WM_OWNER_POINTER,
-@@ -216,3 +256,29 @@ impl AppWindowManager {
+@@ -218,3 +258,29 @@ impl AppWindowManager {
          }
      }
  }

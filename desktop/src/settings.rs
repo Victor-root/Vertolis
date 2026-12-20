@@ -56,7 +56,9 @@ pub struct Settings {
     /// What is copied on one side can be pasted on the other.
     pub shared_clipboard: bool,
     pub idle_minutes: u64,
-    pub right_click_goes_back: bool,
+    /// The right and middle buttons, and the side ones, act as the buttons of a phone.
+    #[serde(alias = "right_click_goes_back")]
+    pub mouse_as_phone_buttons: bool,
     /// Holding the left button moves the content of an app, as a finger does.
     pub drag_scrolls: bool,
     /// Vulkan driver manifest to use instead of the graphics card, for machines without one.
@@ -86,7 +88,7 @@ impl Default for Settings {
             notifications: true,
             shared_clipboard: true,
             idle_minutes: 10,
-            right_click_goes_back: true,
+            mouse_as_phone_buttons: true,
             drag_scrolls: true,
             software_vulkan: None,
             detailed_journal: false,
@@ -152,6 +154,12 @@ mod tests {
     fn settings_of_a_newer_version_are_ignored() {
         let settings: Settings = serde_json::from_str(r#"{"idle_minutes": 5, "unknown": 1}"#).unwrap();
         assert_eq!(settings.idle_minutes, 5);
+    }
+
+    #[test]
+    fn the_older_name_of_the_mouse_setting_is_read() {
+        let settings: Settings = serde_json::from_str(r#"{"right_click_goes_back": false}"#).unwrap();
+        assert!(!settings.mouse_as_phone_buttons);
     }
 
     #[test]

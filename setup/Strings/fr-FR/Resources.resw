@@ -126,11 +126,11 @@
   <data name="SettingsMouse" xml:space="preserve">
     <value>Souris</value>
   </data>
-  <data name="RightClickGoesBack" xml:space="preserve">
-    <value>Clic droit pour revenir en arrière</value>
+  <data name="MouseAsPhoneButtons" xml:space="preserve">
+    <value>Boutons de la souris comme ceux du téléphone</value>
   </data>
-  <data name="RightClickGoesBackHint" xml:space="preserve">
-    <value>Sinon, l'application reçoit le clic droit, que la plupart prennent pour un clic gauche.</value>
+  <data name="MouseAsPhoneButtonsHint" xml:space="preserve">
+    <value>Le clic droit revient en arrière, le clic molette affiche l'écran d'accueil, et les boutons latéraux les applications récentes et les notifications. Sinon, les applications reçoivent ces clics, que la plupart prennent pour un clic gauche.</value>
   </data>
   <data name="DragScrolls" xml:space="preserve">
     <value>Faire défiler en glissant</value>

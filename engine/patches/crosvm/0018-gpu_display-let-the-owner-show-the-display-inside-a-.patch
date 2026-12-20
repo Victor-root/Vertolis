@@ -175,7 +175,7 @@ index 496c404..8fac785 100644
                  self.on_host_viewport_change(window, l_param)
              }
 diff --git a/gpu_display/src/gpu_display_win/window_manager.rs b/gpu_display/src/gpu_display_win/window_manager.rs
-index 8dca205..7fb21ab 100644
+index 2acce42..2539b90 100644
 --- a/gpu_display/src/gpu_display_win/window_manager.rs
 +++ b/gpu_display/src/gpu_display_win/window_manager.rs
 @@ -79,6 +79,15 @@ pub(crate) const KEEP_PROPORTIONS: WPARAM = 1;

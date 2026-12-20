@@ -39,7 +39,7 @@ internal sealed partial class SettingsPage : Page
         AddSwitch("\uE8C8", "SharedClipboard", "shared_clipboard");
 
         AddSection("SettingsMouse");
-        AddSwitch("", "RightClickGoesBack", "right_click_goes_back");
+        AddSwitch("\uE962", "MouseAsPhoneButtons", "mouse_as_phone_buttons");
         AddSwitch("", "DragScrolls", "drag_scrolls");
 
         AddSection("SettingsAndroid");

@@ -42,7 +42,7 @@ index 05f7252..496c404 100644
                  // Request default processing for messages that we don't explicitly handle.
                  if !self.window_manager.handle_other_message(window, &packet) {
 diff --git a/gpu_display/src/gpu_display_win/window_manager.rs b/gpu_display/src/gpu_display_win/window_manager.rs
-index bcca562..8dca205 100644
+index 04c413b..2acce42 100644
 --- a/gpu_display/src/gpu_display_win/window_manager.rs
 +++ b/gpu_display/src/gpu_display_win/window_manager.rs
 @@ -75,6 +75,10 @@ const OWNER_TIMEOUT_MS: UINT = 2000;

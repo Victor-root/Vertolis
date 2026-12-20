@@ -249,7 +249,7 @@ impl Agent {
         self.order(json!({
             "type": "settings",
             "detailed_journal": settings.detailed_journal,
-            "right_click_goes_back": settings.right_click_goes_back,
+            "mouse_as_phone_buttons": settings.mouse_as_phone_buttons,
             "drag_scrolls": settings.drag_scrolls,
             "frame_counter": settings.frame_counter,
             "adb": settings.adb,

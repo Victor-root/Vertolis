@@ -126,11 +126,11 @@
   <data name="SettingsMouse" xml:space="preserve">
     <value>Mouse</value>
   </data>
-  <data name="RightClickGoesBack" xml:space="preserve">
-    <value>Right click goes back</value>
+  <data name="MouseAsPhoneButtons" xml:space="preserve">
+    <value>Mouse buttons as phone buttons</value>
   </data>
-  <data name="RightClickGoesBackHint" xml:space="preserve">
-    <value>Otherwise the app receives the right click, which most apps take for a left click.</value>
+  <data name="MouseAsPhoneButtonsHint" xml:space="preserve">
+    <value>Right click goes back, middle click goes home, and the side buttons show the recent apps and the notifications. Otherwise the apps receive these clicks, which most take for a left click.</value>
   </data>
   <data name="DragScrolls" xml:space="preserve">
     <value>Scroll by dragging</value>

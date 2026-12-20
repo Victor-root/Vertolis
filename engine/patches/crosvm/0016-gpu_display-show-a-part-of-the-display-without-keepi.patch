@@ -72,7 +72,7 @@ index a6b1b4c..05f7252 100644
          match message {
              WindowPosMessage::WindowPosChanged { .. } => {
 diff --git a/gpu_display/src/gpu_display_win/window_manager.rs b/gpu_display/src/gpu_display_win/window_manager.rs
-index c3271b1..bcca562 100644
+index 332c5d7..04c413b 100644
 --- a/gpu_display/src/gpu_display_win/window_manager.rs
 +++ b/gpu_display/src/gpu_display_win/window_manager.rs
 @@ -70,10 +70,11 @@ const OWNER_FILES_DROPPED: usize = 1;

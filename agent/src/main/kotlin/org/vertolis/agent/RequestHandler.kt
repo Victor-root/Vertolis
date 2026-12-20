@@ -17,7 +17,7 @@ class RequestHandler(
     private val sharing: NetworkSharing,
 ) {
 
-    private val pointer = Pointer(context, BackGuard(context, windows::showsPhone))
+    private val pointer = Pointer(context, BackGuard(context, windows::showsPhone), windows::showsPhone)
     private val preferences = Preferences(context)
     private val manager = AppManager(context)
     private val adb = Adb(context)
@@ -78,7 +78,7 @@ class RequestHandler(
             "counters" -> Counters.read()
             "settings" -> done {
                 Journal.isDetailed = request.getBoolean("detailed_journal")
-                pointer.rightClickGoesBack = request.getBoolean("right_click_goes_back")
+                pointer.buttonsArePhoneButtons = request.getBoolean("mouse_as_phone_buttons")
                 pointer.dragScrolls = request.getBoolean("drag_scrolls")
                 counter.show(request.getBoolean("frame_counter"))
                 adb.enable(request.getBoolean("adb"))

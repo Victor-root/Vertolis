@@ -13,7 +13,11 @@ import kotlin.math.hypot
  * The mouse of the desktop. Apps see a real one, so text is selected as on a computer, until it drags
  * something: most apps only scroll under a finger.
  */
-class Pointer(private val context: Context, private val back: BackGuard) {
+class Pointer(
+    private val context: Context,
+    private val back: BackGuard,
+    private val showsPhone: (Int) -> Boolean,
+) {
 
     private class State {
         var keys = 0
@@ -25,22 +29,28 @@ class Pointer(private val context: Context, private val back: BackGuard) {
 
     private enum class Gesture { CLICK, MOUSE_DRAG, FINGER_DRAG }
 
-    /** Phones have no right button, and most apps would take it for the left one. */
+    /**
+     * Phones have no other button than the left one, which most apps would take them for. They act as the
+     * buttons of the phone instead.
+     */
     @Volatile
-    var rightClickGoesBack = true
+    var buttonsArePhoneButtons = true
 
     @Volatile
     var dragScrolls = true
 
     private val states = mutableMapOf<Int, State>()
-    private var rightButtonHeld = false
+    private var heldPhoneButtons = 0
 
     /** [keys] holds the mouse buttons and the modifier keys, as Windows counts them. */
     fun move(display: Int, x: Float, y: Float, allKeys: Int) {
         val state = states.getOrPut(display, ::State)
-        val keys = if (rightClickGoesBack) allKeys and KEY_RIGHT_BUTTON.inv() else allKeys
-        if (keys != allKeys && !rightButtonHeld && buttons(keys) == 0) goBack(display)
-        rightButtonHeld = keys != allKeys
+        val phoneButtons = phoneButtons(display)
+        val keys = allKeys and phoneButtons.inv()
+        val held = allKeys and phoneButtons
+        val pressed = held and heldPhoneButtons.inv()
+        if (pressed != 0 && buttons(keys) == 0) pressPhoneButtons(display, pressed)
+        heldPhoneButtons = held
         val send = { action: Int, button: Int -> send(display, state, action, x, y, button) }
 
         if (buttons(state.keys) == buttons(keys)) {
@@ -122,9 +132,19 @@ class Pointer(private val context: Context, private val back: BackGuard) {
         ).apply { source = InputDevice.SOURCE_TOUCHSCREEN },
     )
 
-    private fun goBack(display: Int) {
-        Probe.acted("back")
-        back.goBack(display)
+    /** The window of a single app has no home screen, no recent apps and no notifications of its own. */
+    private fun phoneButtons(display: Int) = when {
+        !buttonsArePhoneButtons -> 0
+        showsPhone(display) -> PHONE_BUTTONS.keys.sum()
+        else -> KEY_RIGHT_BUTTON
+    }
+
+    private fun pressPhoneButtons(display: Int, keys: Int) {
+        for ((key, button) in PHONE_BUTTONS) {
+            if (keys and key == 0) continue
+            Probe.acted(button)
+            if (button == "back") back.goBack(display) else Input.press(display, button)
+        }
     }
 
     private fun send(
@@ -169,11 +189,22 @@ class Pointer(private val context: Context, private val back: BackGuard) {
         const val KEY_RIGHT_BUTTON = 0x2
         const val KEY_SHIFT = 0x4
         const val KEY_CONTROL = 0x8
+        const val KEY_MIDDLE_BUTTON = 0x10
+        const val KEY_BACK_SIDE_BUTTON = 0x20
+        const val KEY_FRONT_SIDE_BUTTON = 0x40
         const val MODIFIERS = KEY_SHIFT or KEY_CONTROL
         val BUTTONS = mapOf(
             KEY_LEFT_BUTTON to MotionEvent.BUTTON_PRIMARY,
             KEY_RIGHT_BUTTON to MotionEvent.BUTTON_SECONDARY,
-            0x10 to MotionEvent.BUTTON_TERTIARY,
+            KEY_MIDDLE_BUTTON to MotionEvent.BUTTON_TERTIARY,
+        )
+
+        /** As in scrcpy, which users of Android on a computer know. */
+        val PHONE_BUTTONS = mapOf(
+            KEY_RIGHT_BUTTON to "back",
+            KEY_MIDDLE_BUTTON to "home",
+            KEY_BACK_SIDE_BUTTON to "recents",
+            KEY_FRONT_SIDE_BUTTON to "notifications",
         )
 
         val HOVERING = setOf(

@@ -6,9 +6,9 @@ Subject: [PATCH 06/18] gpu_display: pass the mouse and the keyboard layout to
 
 ---
  gpu_display/src/gpu_display_win/surface.rs    |  11 +-
- .../src/gpu_display_win/window_manager.rs     | 146 +++++++++++++-----
+ .../src/gpu_display_win/window_manager.rs     | 148 +++++++++++++-----
  .../window_message_processor.rs               |   4 +
- 3 files changed, 118 insertions(+), 43 deletions(-)
+ 3 files changed, 120 insertions(+), 43 deletions(-)
 
 diff --git a/gpu_display/src/gpu_display_win/surface.rs b/gpu_display/src/gpu_display_win/surface.rs
 index 28c8898..c9c892e 100644
@@ -56,7 +56,7 @@ index 28c8898..c9c892e 100644
              WindowMessage::WindowActivate { .. }
              | WindowMessage::Mouse(_)
 diff --git a/gpu_display/src/gpu_display_win/window_manager.rs b/gpu_display/src/gpu_display_win/window_manager.rs
-index 98a4851..4f81daf 100644
+index 98a4851..dc095fd 100644
 --- a/gpu_display/src/gpu_display_win/window_manager.rs
 +++ b/gpu_display/src/gpu_display_win/window_manager.rs
 @@ -9,24 +9,15 @@ use anyhow::Result;
@@ -133,7 +133,7 @@ index 98a4851..4f81daf 100644
      }
  
      /// This should be called only after window messages can be routed to `WindowManager`.
-@@ -108,40 +111,107 @@ impl AppWindowManager {
+@@ -108,40 +111,109 @@ impl AppWindowManager {
                      error!("Failed to follow the new monitor scale: {:?}", e);
                  }
              }
@@ -168,6 +168,8 @@ index 98a4851..4f81daf 100644
 +                    unsafe { ReleaseCapture() };
 +                }
 +            }
++            // The low word holds the side buttons too, without the one just released.
++            WM_XBUTTONDOWN | WM_XBUTTONUP => (),
 +            WM_MOUSELEAVE => {
 +                self.is_pointer_inside = false;
 +                self.notify_owner_of_pointer(window, WM_OWNER_POINTER, 0, [0; 4]);
