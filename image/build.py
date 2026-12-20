@@ -4,7 +4,8 @@
 The result has a system disk, replaced by updates, and the partition table of the data disk, which
 the desktop program creates once on each computer.
 
-Needs root (to keep file owners), erofs-utils, debugfs and the Android SDK build tools.
+Needs root (to keep file owners), erofs-utils, debugfs, a JDK, and the Android SDK build tools and
+platform.
 """
 
 import argparse
@@ -48,15 +49,19 @@ SHA256 = {
     DEVICE_IMAGES: "08fb01061d87741336e027e1e46cfb3c5244a484b62e07aa0550687937923d74",
     HOST_TOOLS: "d8e5dfa563ff838e4ab42240f79dd20d3bb3a6740be9b3e8dded56f91aca4d51",
     EMULATOR_IMAGE: "a80ad9f0f8b487df146df1c1412ee4744ba95dde471b601843b8039616be28d2",
+    "smali-3.0.10.jar": "b54c34f7a1b769b1e637f8a26909c68f399c273f3e5cde3e308e91107c135305",
+    "smali-baksmali-3.0.10.jar": "7d6578dfe5c44f1984b64268e91834432b0942d49e08186a501039dd92b58213",
+    "smali-dexlib2-3.0.10.jar": "688dee6a46962a4dd1774b64be926534b0b6504bfd5d5c9f89c0f5af284f50c1",
+    "smali-util-3.0.10.jar": "cc2ef8349765644e4b15371f2c9f77d69b5412a094a38fe5fd992a124b7322fe",
+    "antlr-runtime-3.5.2.jar": "ce3fc8ecb10f39e9a3cddcbb2ce350d272d9cd3d0b1e18e6fe73c3b9389c8734",
+    "antlr-2.7.7.jar": "88fbda4b912596b9f56e8e12e580cc954bacfb51776ecfddd3e18fc1cf56dc4c",
+    "stringtemplate-3.2.1.jar": "f66ce72e965e5301cb0f020e54d2ba6ad76feb91b3cbfc30dbbf00c06a6df6d7",
+    "guava-31.1-android.jar": "32ac2ed709d96d278b5d2e3e5cea178fa4939939c525fb647532f013308db309",
+    "jcommander-1.85.jar": "fa7552d2831a2b20778d86851d093edca68fbc0a77f792b6223110e4fae67a70",
 }
 
 MIB = 1 << 20
 SECTOR = 512
-EROFS_BLOCK = 4096
-EROFS_SUPERBLOCK = 1024
-EROFS_METADATA_START = 40
-EROFS_INODE = 32
-EROFS_INODE_MODE = 4
 LINUX_DATA = uuid.UUID("0FC63DAF-8483-4772-8E79-3D69D8477DE4")
 BUILD_TIME = "1230768000"
 
@@ -115,8 +120,42 @@ persist.sys.usb.config=none
 # Only the agent connects to adb, for the desktop.
 ADB_PORT_PROPERTY = r"^persist\.adb\.tcp\.port=.*$"
 ADB_ADDRESS_PROPERTY = "service.adb.listen_addrs=tcp:localhost:5555"
-SUPERUSER = "/system/xbin/su"
+SUPERUSER = "system/xbin/su"
 SUPERUSER_MODE = stat.S_IFREG | stat.S_ISUID | 0o750
+
+# Turn the code of Android into text and back, to add to its package manager what lets microG pass for the
+# services of Google: the same as in LineageOS, for the key of microG only. See microg/.
+GOOGLE_MAVEN = "https://dl.google.com/android/maven2"
+MAVEN_CENTRAL = "https://repo1.maven.org/maven2"
+SMALI_TOOLS = {
+    **{
+        f"{tool}-3.0.10.jar": f"{GOOGLE_MAVEN}/com/android/tools/smali/{tool}/3.0.10/{tool}-3.0.10.jar"
+        for tool in ("smali", "smali-baksmali", "smali-dexlib2", "smali-util")
+    },
+    "antlr-runtime-3.5.2.jar": f"{MAVEN_CENTRAL}/org/antlr/antlr-runtime/3.5.2/antlr-runtime-3.5.2.jar",
+    "antlr-2.7.7.jar": f"{MAVEN_CENTRAL}/antlr/antlr/2.7.7/antlr-2.7.7.jar",
+    "stringtemplate-3.2.1.jar": f"{MAVEN_CENTRAL}/org/antlr/stringtemplate/3.2.1/stringtemplate-3.2.1.jar",
+    "guava-31.1-android.jar": f"{MAVEN_CENTRAL}/com/google/guava/guava/31.1-android/guava-31.1-android.jar",
+    "jcommander-1.85.jar": f"{MAVEN_CENTRAL}/org/jcommander/jcommander/1.85/jcommander-1.85.jar",
+}
+PLATFORM = "android-37.0"
+MICROG = HERE / "microg"
+MICROG_HELPER = "com/android/server/pm/MicroGSignature"
+# Where the package manager gives out the description of a package, the last thing that it does.
+PACKAGE_DESCRIBED = """\
+    invoke-virtual {v2, v0}, Landroid/content/pm/PackageInfo;->setIsAppMetadataVerified(Z)V
+
+    :cond_cd
+    return-object v2
+"""
+MICROG_CALL = f"""\
+    move-object/from16 v3, p1
+
+    invoke-static {{v2, v3}}, L{MICROG_HELPER};->apply(Landroid/content/pm/PackageInfo;Lcom/android/server/pm/pkg/PackageState;)V
+
+"""
+# Compiled before the change, Android compiles it again at the first start.
+SERVICES_COMPILED = ("oat/x86_64/services.art", "oat/x86_64/services.odex", "oat/x86_64/services.vdex")
 
 AGENT = HERE.parent / "agent"
 AGENT_APK = AGENT / "build/outputs/apk/release/agent-release-unsigned.apk"
@@ -390,7 +429,9 @@ def unpack(partitions, name, work):
 def repack(partitions, name, tree, contexts):
     image = partitions.path(f"{name}_a")
     image.unlink()
-    run("mkfs.erofs", "-zlz4hc", f"-T{BUILD_TIME}", f"--mount-point=/{name}",
+    # The system partition holds the root of the files, the others are mounted in it.
+    mount_point = "/" if name == "system" else f"/{name}"
+    run("mkfs.erofs", "-zlz4hc", f"-T{BUILD_TIME}", f"--mount-point={mount_point}",
         f"--file-contexts={contexts}", image, tree)
 
 
@@ -411,26 +452,74 @@ def add_files(tree, files):
         os.chmod(tree / name, 0o644)
 
 
-def forbid(image, path, mode):
-    """Takes every permission from a file of a compressed image, without building the image again."""
-    number = re.search(r"NID: (\d+)", run("dump.erofs", f"--path={path}", image))
-    if not number:
-        sys.exit(f"{path} is missing, the base image changed")
-    with open(image, "r+b") as disk:
-        disk.seek(EROFS_SUPERBLOCK + EROFS_METADATA_START)
-        metadata = struct.unpack("<I", disk.read(4))[0] * EROFS_BLOCK
-        place = metadata + int(number[1]) * EROFS_INODE + EROFS_INODE_MODE
-        disk.seek(place)
-        if struct.unpack("<H", disk.read(2))[0] != mode:
-            sys.exit(f"{path} is not what was expected, the base image changed")
-        disk.seek(place)
-        disk.write(struct.pack("<H", stat.S_IFREG))
+def forbid(tree, path, mode):
+    """Takes every permission from a file."""
+    target = tree / path
+    if not target.exists() or target.lstat().st_mode != mode:
+        sys.exit(f"{path} is not what was expected, the base image changed")
+    target.chmod(0)
+
+
+def smali(tool, *arguments):
+    tools = [download(name, lambda url=url: url) for name, url in SMALI_TOOLS.items()]
+    return run("java", "-cp", ":".join(map(str, tools)), f"com.android.tools.smali.{tool}.Main", *arguments)
+
+
+def let_microg_pass(system, build_tools, work):
+    """Adds the code of microg/ to the package manager of Android, which runs it on each description of a
+    package that it gives out."""
+    framework = system / "system/framework"
+    services = framework / "services.jar"
+    work = work / "services"
+    original, split, helper, code = (work / name for name in ("original", "split", "helper", "code"))
+    for directory in (original, split, helper):
+        directory.mkdir(parents=True)
+    with zipfile.ZipFile(services) as jar:
+        entries = jar.infolist()
+        dexes = [entry.filename for entry in entries if entry.filename.endswith(".dex")]
+        jar.extractall(original, dexes)
+    # The tools above read one dex file at a time, Android puts them all in one since version 16.
+    run(build_tools / "d8", "--min-api", 36, "--release", "--output", split, *(original / name for name in dexes))
+
+    platform = build_tools.parents[1] / "platforms" / PLATFORM / "android.jar"
+    run("javac", "--release", 17, "-d", helper, "-cp", platform, *sorted(MICROG.rglob("*.java")))
+    run(build_tools / "d8", "--min-api", 36, "--release", "--lib", platform, "--classpath", helper,
+        "--output", helper, helper / f"{MICROG_HELPER}.class")
+
+    target = next(dex for dex in sorted(split.glob("*.dex")) if "Lcom/android/server/pm/ComputerEngine;"
+                  in smali("baksmali", "list", "classes", dex).split())
+    smali("baksmali", "disassemble", target, "-o", code)
+    smali("baksmali", "disassemble", helper / "classes.dex", "-o", code)
+    engine = code / "com/android/server/pm/ComputerEngine.smali"
+    text = engine.read_text()
+    if text.count(PACKAGE_DESCRIBED) != 1:
+        sys.exit("the package manager is not what was expected, the base image changed")
+    returned = "    return-object v2\n"
+    engine.write_text(text.replace(PACKAGE_DESCRIBED, PACKAGE_DESCRIBED.removesuffix(returned) + MICROG_CALL + returned))
+    # Newer versions of the format come out broken, Android reads this one as well.
+    smali("smali", "assemble", code, "--api", 34, "-o", target)
+
+    unaligned = work / "services.jar"
+    with zipfile.ZipFile(services) as source, zipfile.ZipFile(unaligned, "w") as jar:
+        for entry in entries:
+            if entry.filename not in dexes:
+                jar.writestr(entry, source.read(entry))
+        # Android maps the code of the system in place, which needs it uncompressed.
+        for dex in sorted(split.glob("*.dex")):
+            jar.write(dex, dex.name, zipfile.ZIP_STORED)
+    run(build_tools / "zipalign", "-f", "-p", 4, unaligned, services)
+    for name in SERVICES_COMPILED:
+        for path in (framework / name, framework / f"{name}.fsv_meta"):
+            path.unlink()
+    (framework / "services.jar.fsv_meta").unlink()
+    add_files(system, {"system/etc/microg.xml": MICROG / "microg.xml"})
 
 
 def customize(partitions, gpu_driver, build_tools, debug, work):
     system, system_ext, product, vendor, odm = (
         unpack(partitions, name, work) for name in ("system", "system_ext", "product", "vendor", "odm")
     )
+    let_microg_pass(system, build_tools, work)
     remove(vendor, REMOVED_FROM_VENDOR)
     remove(system_ext, REMOVED_FROM_SYSTEM_EXT)
     remove(product, REMOVED_FROM_PRODUCT)
@@ -470,7 +559,7 @@ def customize(partitions, gpu_driver, build_tools, debug, work):
     properties += f"ro.config.wallpaper=/product/{WALLPAPER}\n"
     if not debug:
         properties += PRODUCT_PROPERTIES
-        forbid(partitions.path("system_a"), SUPERUSER, SUPERUSER_MODE)
+        forbid(system, SUPERUSER, SUPERUSER_MODE)
     (product / "etc/build.prop").write_text(properties)
     refuse_arm_apps(vendor / "build.prop", odm / "etc/build.prop")
     (vendor / ARM_MOUNT_POINT).mkdir(mode=0o755)
@@ -494,6 +583,7 @@ def customize(partitions, gpu_driver, build_tools, debug, work):
         + (odm / "etc/selinux/odm_file_contexts").read_text()
         + "".join(f"/vendor/{re.escape(name)} {GPU_DRIVER_LABEL}\n" for name in gpu_driver)
     )
+    repack(partitions, "system", system, contexts)
     repack(partitions, "system_ext", system_ext, contexts)
     repack(partitions, "product", product, contexts)
     repack(partitions, "vendor", vendor, contexts)

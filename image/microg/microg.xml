@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes" ?>
+<!-- What microG does once installed, so that nothing is left to turn on: the device registers, receives
+     push messages, and apps may check their license and sell in-app items. -->
+<map>
+    <boolean name="checkin_enable_service" value="true" />
+    <boolean name="gcm_enable_mcs_service" value="true" />
+    <boolean name="vending_licensing" value="true" />
+    <boolean name="vending_billing" value="true" />
+</map>
