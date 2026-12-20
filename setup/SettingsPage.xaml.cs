@@ -53,9 +53,8 @@ internal sealed partial class SettingsPage : Page
             "memory_mib",
             new ChoiceList(MemoryMib.Select(mib => new Choice(mib, Gigabytes(mib))), Saver("memory_mib")),
             Gigabytes);
-        var translator = new TranslatorSwitch(isOn => Saver("arm_apps")(isOn), ShowFailure);
-        updates.Add(settings => translator.Show((bool)settings["arm_apps"]!));
-        group.Add(new SettingRow("\uF2B7", "ArmApps", translator.Control));
+        AddDownload("\uF2B7", "ArmApps", "translator", "arm_apps", DownloadQuestions.TranslatorOnAsync, DownloadQuestions.TranslatorOffAsync);
+        AddDownload("\uE753", "MicroG", "microg", "microg", DownloadQuestions.MicroGOnAsync, null);
         AddSwitch("\uE72E", "Root", "root");
 
         AddSection("SettingsNetwork");
@@ -164,6 +163,20 @@ internal sealed partial class SettingsPage : Page
             control.Show(isOn);
             apply?.Invoke(isOn);
         });
+        group.Add(new SettingRow(glyph, text, control.Control));
+    }
+
+    private void AddDownload(
+        string glyph,
+        string text,
+        string download,
+        string name,
+        Func<XamlRoot, Task<bool>> confirmOn,
+        Func<XamlRoot, Task<bool>>? confirmOff)
+    {
+        var control = new DownloadSwitch(
+            download, Texts.Get(text), confirmOn, confirmOff, isOn => Saver(name)(isOn), ShowFailure);
+        updates.Add(settings => control.Show((bool)settings[name]!));
         group.Add(new SettingRow(glyph, text, control.Control));
     }
 

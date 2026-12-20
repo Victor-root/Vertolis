@@ -106,6 +106,7 @@ class RequestHandler(
                 manager.allow(request.getString("package"), request.getString("permission"), request.getBoolean("granted"))
             }
             "force_stop" -> done { manager.stop(request.getString("package")) }
+            "trust" -> done { manager.trust(request.getString("package")) }
             "clear_cache" -> done { manager.clearCache(request.getString("package")) }
             "clear_data" -> done { manager.clearData(request.getString("package")) }
             "close" -> done { windows.close(request.getInt("task")) }
@@ -188,7 +189,7 @@ class RequestHandler(
 
     private companion object {
         val SLOW_REQUESTS = setOf(
-            "receive", "install", "discard", "uninstall", "resize", "details", "allow", "clear_cache", "clear_data",
+            "receive", "install", "discard", "uninstall", "resize", "details", "allow", "trust", "clear_cache", "clear_data",
             "hide_phone", "save_file", "screenshot", "stop_recording", "veil",
         )
     }

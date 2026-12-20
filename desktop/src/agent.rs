@@ -520,6 +520,13 @@ impl Agent {
         self.order(json!({"type": "discard", "file": file})).await
     }
 
+    /// Gives the app every permission that it asks for, and lets it work in the background without limit.
+    pub async fn trust(&self, package: &str) -> Result<()> {
+        self.request_within(WORK_TIMEOUT, json!({"type": "trust", "package": package}))
+            .await
+            .map(drop)
+    }
+
     pub async fn uninstall(&self, package: &str) -> Result<()> {
         self.request_within(WORK_TIMEOUT, json!({"type": "uninstall", "package": package}))
             .await

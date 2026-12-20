@@ -57,6 +57,7 @@ pub struct User {
     pub icons: PathBuf,
     pub library: PathBuf,
     pub translator: PathBuf,
+    pub microg: PathBuf,
 }
 
 impl User {
@@ -72,6 +73,7 @@ impl User {
             icons: root.join("icons"),
             library: root.join("library.json"),
             translator: root.join("arm"),
+            microg: root.join("microg"),
         })
     }
 }

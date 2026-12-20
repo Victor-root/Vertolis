@@ -6,14 +6,8 @@ use std::collections::BTreeMap;
 use std::io;
 use std::io::BufReader;
 use std::io::Read;
-use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::path::PathBuf;
-use std::process::Child;
-use std::process::ChildStderr;
-use std::process::ChildStdout;
-use std::process::Command;
-use std::process::Stdio;
 
 use anyhow::Context;
 use anyhow::Result;
@@ -26,10 +20,9 @@ use serde::Deserialize;
 use tokio::io::AsyncWrite;
 use tokio::sync::watch;
 use tokio::task::spawn_blocking;
-use windows::Win32::Security::Cryptography::BCRYPT_SHA256_ALG_HANDLE;
-use windows::Win32::Security::Cryptography::BCryptHash;
-use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
+use crate::download::Transfer;
+use crate::download::sha256;
 use crate::message;
 use crate::message::Reply;
 use crate::text::Text;
@@ -72,7 +65,7 @@ impl Translator {
         let recipe = self.read_recipe()?;
         let path = self.path(&recipe);
         log::info!("downloading the ARM translator from {}", recipe.url);
-        let mut transfer = Transfer::start(&recipe)?;
+        let mut transfer = Transfer::start(&recipe.url, recipe.start)?;
         let (image, mut errors) = transfer.outputs()?;
         let (progress, mut steps) = watch::channel(0.0);
         let mut assembling = spawn_blocking(move || recipe.assemble(image, &progress));
@@ -119,42 +112,6 @@ impl Translator {
     }
 }
 
-/// A download by the program that Windows has for it, which ends with this value.
-struct Transfer(Child);
-
-impl Transfer {
-    fn start(recipe: &Recipe) -> Result<Self> {
-        let system = std::env::var_os("SystemRoot").context("SystemRoot is not set")?;
-        let process = Command::new(PathBuf::from(system).join(r"System32\curl.exe"))
-            .args(["--fail", "--silent", "--show-error", "--proto", "=https"])
-            .args(["--range", &format!("{}-", recipe.start), &recipe.url])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .creation_flags(CREATE_NO_WINDOW.0)
-            .spawn()
-            .context("cannot start the download")?;
-        Ok(Self(process))
-    }
-
-    fn outputs(&mut self) -> Result<(ChildStdout, ChildStderr)> {
-        let Self(process) = self;
-        process
-            .stdout
-            .take()
-            .zip(process.stderr.take())
-            .context("the download has no output")
-    }
-}
-
-impl Drop for Transfer {
-    fn drop(&mut self) {
-        let Self(process) = self;
-        let _ = process.kill();
-        let _ = process.wait();
-    }
-}
-
 impl Recipe {
     fn assemble(&self, compressed: impl Read, progress: &watch::Sender<f64>) -> Result<Vec<u8>> {
         let mut disk = vec![0; self.size];
@@ -198,14 +155,6 @@ fn place(disk: &mut [u8], index: usize) -> io::Result<&mut [u8; BLOCK]> {
         .0
         .get_mut(index)
         .ok_or_else(|| io::Error::other("the recipe writes outside of the disk"))
-}
-
-fn sha256(data: &[u8]) -> String {
-    let mut hash = [0; 32];
-    // SAFETY: trivially safe, both buffers outlive the call and the constant needs no cleaning.
-    let status = unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, data, &mut hash) };
-    debug_assert!(status.is_ok());
-    hash.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 #[cfg(test)]

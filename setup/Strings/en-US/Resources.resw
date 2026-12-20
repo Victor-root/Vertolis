@@ -486,6 +486,27 @@
   <data name="AcceptAndDownload" xml:space="preserve">
     <value>Accept and download</value>
   </data>
+  <data name="MicroG" xml:space="preserve">
+    <value>Google services (microG)</value>
+  </data>
+  <data name="MicroGHint" xml:space="preserve">
+    <value>Lets the apps that need the services of Google work, with a free replacement. Applies the next time Android starts.</value>
+  </data>
+  <data name="MicroGQuestion" xml:space="preserve">
+    <value>Download microG?</value>
+  </data>
+  <data name="MicroGPurpose" xml:space="preserve">
+    <value>Some apps need the services of Google to sign in, receive notifications or simply start. microG replaces them with free software. It is downloaded from its authors, about 110 MB, then installed and set up the next time Android starts.</value>
+  </data>
+  <data name="MicroGLimits" xml:space="preserve">
+    <value>Apps that ask Google to certify the device, such as banking apps and some games, still refuse to work.</value>
+  </data>
+  <data name="MicroGSite" xml:space="preserve">
+    <value>Website of microG</value>
+  </data>
+  <data name="Download" xml:space="preserve">
+    <value>Download</value>
+  </data>
   <data name="Problem_old_processor" xml:space="preserve">
     <value>It is made only for older processors, which Android no longer supports here.</value>
   </data>

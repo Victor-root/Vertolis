@@ -14,6 +14,7 @@ import android.os.Process
 import android.os.UserHandle
 import android.os.storage.StorageManager
 import java.lang.reflect.Field
+import java.lang.reflect.Method
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
@@ -66,6 +67,13 @@ class AppManager(private val context: Context) {
         for (member in permission.members) {
             (if (granted) GRANT else REVOKE).invoke(packages, packageName, member, Process.myUserHandle())
         }
+    }
+
+    /** Gives the app every permission that it asks for, and lets it work in the background without limit. */
+    fun trust(packageName: String) {
+        for (permission in permissions(packageInfo(packageName))) allow(packageName, permission.name, true)
+        val exemptions = context.getSystemService(POWER_EXEMPTION_SERVICE)
+        ADD_EXEMPTION.invoke(exemptions, packageName)
     }
 
     fun stop(packageName: String) {
@@ -151,6 +159,10 @@ class AppManager(private val context: Context) {
         val GET_GROUP = PackageManager::class.java.getMethod(
             "getGroupOfPlatformPermission", String::class.java, Executor::class.java, Consumer::class.java,
         )
+        /** `Context.POWER_EXEMPTION_SERVICE`. */
+        const val POWER_EXEMPTION_SERVICE = "power_exemption"
+        val ADD_EXEMPTION: Method = Class.forName("android.os.PowerExemptionManager")
+            .getMethod("addToPermanentAllowList", String::class.java)
         val SET_MODE = AppOpsManager::class.java.getMethod(
             "setMode", String::class.java, Int::class.java, String::class.java, Int::class.java,
         )

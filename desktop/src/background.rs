@@ -20,6 +20,7 @@ use crate::agent::Agent;
 use crate::android::Android;
 use crate::client;
 use crate::desktop::Desktop;
+use crate::download::Downloads;
 use crate::hardware;
 use crate::installer;
 use crate::journal;
@@ -27,6 +28,7 @@ use crate::library::Library;
 use crate::message;
 use crate::message::Reply;
 use crate::message::Request;
+use crate::microg::MicroG;
 use crate::notifications::Notifications;
 use crate::paths::Installed;
 use crate::paths::User;
@@ -68,11 +70,11 @@ pub async fn run() -> Result<()> {
         notifications,
     ));
     let installed = Installed::locate()?;
-    let translator = Rc::new(Translator::new(
-        installed.translator_recipe.clone(),
-        user.translator.clone(),
-    ));
-    let android = Android::new(installed, user, session.clone(), translator.clone())?;
+    let downloads = Rc::new(Downloads {
+        translator: Translator::new(installed.translator_recipe.clone(), user.translator.clone()),
+        microg: MicroG::new(user.microg.clone()),
+    });
+    let android = Android::new(installed, user, session.clone(), downloads.clone())?;
     let android = Rc::new(Mutex::new(android));
     let local = tokio::task::LocalSet::new();
     local
@@ -89,7 +91,7 @@ pub async fn run() -> Result<()> {
                             let keeper = SettingsKeeper {
                                 session: session.clone(),
                                 path: path.clone(),
-                                translator: translator.clone(),
+                                downloads: downloads.clone(),
                             };
                             tokio::task::spawn_local(serve(client, android.clone(), keeper));
                         }
@@ -134,7 +136,7 @@ async fn serve(
 struct SettingsKeeper {
     session: Rc<Session>,
     path: PathBuf,
-    translator: Rc<Translator>,
+    downloads: Rc<Downloads>,
 }
 
 impl SettingsKeeper {
@@ -168,8 +170,8 @@ async fn answer(
         Request::JournalText(wanted) => return Ok(journal::text(&wanted, &hardware::describe()).into()),
         Request::ForgetJournal => journal::forget(),
         Request::Settings => return Ok(serde_json::to_value(Settings::load(&keeper.path)?)?),
-        Request::HasTranslator => return Ok(keeper.translator.disk()?.is_some().into()),
-        Request::DownloadTranslator => keeper.translator.download(client).await?,
+        Request::IsDownloaded { download } => return Ok(keeper.downloads.is_downloaded(download)?.into()),
+        Request::Download { download } => keeper.downloads.download(download, client).await?,
         Request::ChangeSettings(changes) => keeper.change(changes).await?,
         Request::Overview => return Ok(keeper.session.overview().await),
         Request::Home { place } => keeper.session.set_home(place),

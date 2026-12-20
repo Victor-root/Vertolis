@@ -486,6 +486,27 @@
   <data name="AcceptAndDownload" xml:space="preserve">
     <value>Accepter et télécharger</value>
   </data>
+  <data name="MicroG" xml:space="preserve">
+    <value>Services Google (microG)</value>
+  </data>
+  <data name="MicroGHint" xml:space="preserve">
+    <value>Fait fonctionner les applications qui ont besoin des services de Google, grâce à un remplaçant libre. S'applique au prochain démarrage d'Android.</value>
+  </data>
+  <data name="MicroGQuestion" xml:space="preserve">
+    <value>Télécharger microG ?</value>
+  </data>
+  <data name="MicroGPurpose" xml:space="preserve">
+    <value>Certaines applications ont besoin des services de Google pour se connecter, recevoir des notifications ou simplement démarrer. microG les remplace par un logiciel libre. Il est téléchargé depuis ses auteurs, environ 110 Mo, puis installé et réglé au prochain démarrage d'Android.</value>
+  </data>
+  <data name="MicroGLimits" xml:space="preserve">
+    <value>Les applications qui demandent à Google de certifier l'appareil, comme celles des banques et certains jeux, refusent toujours de fonctionner.</value>
+  </data>
+  <data name="MicroGSite" xml:space="preserve">
+    <value>Site de microG</value>
+  </data>
+  <data name="Download" xml:space="preserve">
+    <value>Télécharger</value>
+  </data>
   <data name="Problem_old_processor" xml:space="preserve">
     <value>Elle est prévue uniquement pour des processeurs plus anciens, qu'Android ne prend plus en charge ici.</value>
   </data>

@@ -14,6 +14,7 @@ use uuid::Uuid;
 use crate::agent::Agent;
 use crate::agent::AgentListener;
 use crate::disk;
+use crate::download::Downloads;
 use crate::engine::Engine;
 use crate::hypervisor;
 use crate::message::Request;
@@ -25,7 +26,6 @@ use crate::session::Session;
 use crate::settings::Place;
 use crate::settings::Settings;
 use crate::text::Text;
-use crate::translator::Translator;
 
 const START_TIMEOUT: Duration = Duration::from_secs(300);
 /// Android starts the agent again by itself if it stops.
@@ -48,7 +48,7 @@ pub struct Android {
     installed: Installed,
     user: User,
     session: Rc<Session>,
-    translator: Rc<Translator>,
+    downloads: Rc<Downloads>,
     running: Option<Running>,
     /// Shared with each task in progress, so that Android does not stop during one.
     work: Rc<()>,
@@ -62,13 +62,13 @@ impl Android {
         installed: Installed,
         user: User,
         session: Rc<Session>,
-        translator: Rc<Translator>,
+        downloads: Rc<Downloads>,
     ) -> Result<Self> {
         Ok(Self {
             installed,
             user,
             session,
-            translator,
+            downloads,
             running: None,
             work: Rc::default(),
         })
@@ -231,7 +231,7 @@ impl Android {
         disk::create_data_disk(&self.user.data_disk, &self.installed.data_table)?;
 
         let translator = match settings.arm_apps {
-            true => self.translator.disk()?,
+            true => self.downloads.translator.disk()?,
             false => None,
         };
 
@@ -259,6 +259,12 @@ impl Android {
         self.session.follow(agent.clone(), contents, &settings).await?;
         if let Err(e) = self.manage_root(&agent, settings.root).await {
             log::error!("the app of KernelSU could not be changed: {e:#}");
+        }
+        let microg = &self.downloads.microg;
+        if settings.microg && !microg.is_downloaded() {
+            log::error!("microG is wanted but was not downloaded");
+        } else if let Err(e) = microg.follow(&agent, settings.microg).await {
+            log::error!("microG could not be changed: {e:#}");
         }
         Ok(Running {
             engine,

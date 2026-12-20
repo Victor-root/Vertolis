@@ -74,10 +74,14 @@ pub enum Request {
     JournalText(Wanted),
     ForgetJournal,
     Settings,
-    /// Whether the translator of ARM apps is on this computer.
-    HasTranslator,
+    /// Whether it is on this computer.
+    IsDownloaded {
+        download: Download,
+    },
     /// Answered by several replies.
-    DownloadTranslator,
+    Download {
+        download: Download,
+    },
     /// Replaces some of the settings.
     ChangeSettings(serde_json::Map<String, serde_json::Value>),
     Status,
@@ -102,6 +106,16 @@ pub enum Request {
     VeilPhone {
         on: bool,
     },
+}
+
+/// What Vertolis downloads when the user wants it, as it does not come with Vertolis.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Download {
+    /// The translator of ARM apps.
+    Translator,
+    #[serde(rename = "microg")]
+    MicroG,
 }
 
 /// The buttons of a phone, which the main window draws under it instead of Android.

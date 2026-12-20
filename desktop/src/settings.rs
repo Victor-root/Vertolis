@@ -45,6 +45,8 @@ pub struct Settings {
     pub root: bool,
     /// Opens the apps made for ARM processors, once the translator has been downloaded.
     pub arm_apps: bool,
+    /// Installs microG in Android, once downloaded.
+    pub microg: bool,
     /// Opens Android to the tools of developers.
     pub adb: bool,
     /// For developers, or none to show the battery of the computer.
@@ -82,6 +84,7 @@ impl Default for Settings {
             shared_network: false,
             root: false,
             arm_apps: false,
+            microg: false,
             adb: false,
             simulated_battery: None,
             keep_running: false,
