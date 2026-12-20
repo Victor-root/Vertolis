@@ -294,6 +294,12 @@
   <data name="AndroidIsOff" xml:space="preserve">
     <value>Android is off. It starts in a few seconds.</value>
   </data>
+  <data name="AndroidOffTitle" xml:space="preserve">
+    <value>Android is off</value>
+  </data>
+  <data name="AndroidOffHint" xml:space="preserve">
+    <value>Open Android to start it.</value>
+  </data>
   <data name="ScreenFormat" xml:space="preserve">
     <value>Screen format</value>
   </data>

@@ -80,30 +80,42 @@
                             <Border.Shadow>
                                 <ThemeShadow />
                             </Border.Shadow>
-                            <Grid x:Name="Display">
-                                <Border x:Name="WallpaperFrame">
-                                    <Image
-                                        x:Name="Wallpaper"
-                                        Source="ms-appx:///Assets/Wallpaper.jpg"
-                                        Stretch="UniformToFill" />
-                                </Border>
-                                <StackPanel x:Name="Clock" Margin="20,26,20,0" Spacing="2">
-                                    <TextBlock
-                                        x:Name="Time"
-                                        FontFamily="Segoe UI Variable Display"
-                                        FontSize="44"
-                                        FontWeight="Light"
-                                        Foreground="White"
-                                        LineHeight="48" />
-                                    <TextBlock x:Name="Day" FontSize="14" Foreground="White" />
-                                </StackPanel>
-                                <StackPanel
-                                    x:Name="Dock"
-                                    Margin="0,0,0,20"
-                                    HorizontalAlignment="Center"
-                                    VerticalAlignment="Bottom"
-                                    Orientation="Horizontal"
-                                    Spacing="14" />
+                            <Grid x:Name="Display" Background="Black">
+                                <!--  The screen while Android is off, the same in both themes. The status line of the page says it to screen readers.  -->
+                                <Grid
+                                    x:Name="Asleep"
+                                    AutomationProperties.AccessibilityView="Raw"
+                                    IsHitTestVisible="False">
+                                    <Grid.Background>
+                                        <RadialGradientBrush Center="0.5,0.44" GradientOrigin="0.5,0.44" RadiusX="0.8" RadiusY="0.65">
+                                            <GradientStop Offset="0" Color="#123F2C" />
+                                            <GradientStop Offset="0.55" Color="#0A2219" />
+                                            <GradientStop Offset="1" Color="#050C09" />
+                                        </RadialGradientBrush>
+                                    </Grid.Background>
+                                    <StackPanel
+                                        x:Name="AsleepContent"
+                                        Padding="16"
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Center">
+                                        <Image x:Name="AsleepLogo" Source="ms-appx:///Assets/Logo.png" />
+                                        <TextBlock
+                                            x:Name="AsleepTitle"
+                                            Margin="0,16,0,0"
+                                            FontSize="16"
+                                            FontWeight="SemiBold"
+                                            Foreground="#F2FFFFFF"
+                                            TextAlignment="Center"
+                                            TextWrapping="Wrap" />
+                                        <TextBlock
+                                            x:Name="AsleepHint"
+                                            Margin="0,4,0,0"
+                                            FontSize="12"
+                                            Foreground="#A3C8DDD2"
+                                            TextAlignment="Center"
+                                            TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </Grid>
                                 <!--  Android, drawn by the engine in a surface of this page, which passes the mouse and the keys on.  -->
                                 <ContentControl
                                     x:Name="Phone"

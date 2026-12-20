@@ -294,6 +294,12 @@
   <data name="AndroidIsOff" xml:space="preserve">
     <value>Android est arrêté. Il démarre en quelques secondes.</value>
   </data>
+  <data name="AndroidOffTitle" xml:space="preserve">
+    <value>Android est éteint</value>
+  </data>
+  <data name="AndroidOffHint" xml:space="preserve">
+    <value>Ouvrez Android pour le démarrer.</value>
+  </data>
   <data name="ScreenFormat" xml:space="preserve">
     <value>Format de l'écran</value>
   </data>

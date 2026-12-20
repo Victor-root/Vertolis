@@ -34,8 +34,12 @@ internal sealed partial class AndroidPage : Page
     /// <summary>The height of the buttons under the phone, and the room above them.</summary>
     private const double ControlsHeight = 50;
     private const double ControlsGap = 18;
-    private const int MostIcons = 4;
-    private const double IconSize = 44;
+    /// <summary>The logo of the screen while Android is off, in parts of the shorter side of the screen.</summary>
+    private const double LogoShare = 0.24;
+    private const double SmallestLogo = 48;
+    private const double LargestLogo = 96;
+    /// <summary>The logo and its text sit a little above the middle, where the eye expects the middle.</summary>
+    private const double AsleepRaise = 0.08;
     private const string OtherWindowGlyph = "\uE8A7";
     private const string ReadyGlyph = "\uE8EA";
     private const string RecordGlyph = "\uE7C8";
@@ -47,7 +51,6 @@ internal sealed partial class AndroidPage : Page
     /// <summary>A shorter change needs no sign that Android works.</summary>
     private static readonly TimeSpan RingDelay = TimeSpan.FromMilliseconds(500);
     private static readonly TimeSpan ReportPause = TimeSpan.FromMilliseconds(20);
-    private static readonly Brush ScreenOff = new SolidColorBrush(Microsoft.UI.Colors.Black);
     /// <summary>Above the page, for the shadow of the drawn frame.</summary>
     private static readonly Vector3 Lifted = new(0, 0, 48);
     private const string FramesFolder = "ms-appx:///Assets/Frames/";
@@ -58,10 +61,12 @@ internal sealed partial class AndroidPage : Page
     private bool hasDrawnCorners;
     private bool isRecording;
     private bool isTurned;
+    /// <summary>The size that the screen takes, and its change under way if any.</summary>
+    private (double Width, double Height) screenSize;
+    private Storyboard? resizing;
     private readonly Brush frameColor;
 
     private readonly Dictionary<string, FormatCard> cards = [];
-    private string shownIcons = "";
     private string? format;
     private bool isAsking;
     private bool isShown;
@@ -110,6 +115,8 @@ internal sealed partial class AndroidPage : Page
         OpenInWindowText.Text = Texts.Get("OpenInWindow");
         ToolTipService.SetToolTip(OpenInWindow, Texts.Get("OpenInWindow"));
         ShowHere.Content = Texts.Get("ShowHere");
+        AsleepTitle.Text = Texts.Get("AndroidOffTitle");
+        AsleepHint.Text = Texts.Get("AndroidOffHint");
         AutomationProperties.SetName(Phone, Texts.Get("PhoneScreen"));
         Controls.Height = ControlsHeight;
         ControlsRow.Margin = new Thickness(0, ControlsGap, 0, 0);
@@ -175,10 +182,8 @@ internal sealed partial class AndroidPage : Page
         }
     }
 
-    public async Task ShowAsync(Overview overview)
+    public void Show(Overview overview)
     {
-        Time.Text = Units.Now();
-        Day.Text = Units.Today();
         var isHere = overview.IsPhoneOpen && overview.IsPhoneHere;
         isPhoneHere = isHere;
         var isElsewhere = overview.IsPhoneOpen && !isHere || !overview.IsPhoneOpen && overview.Front is not null;
@@ -212,7 +217,6 @@ internal sealed partial class AndroidPage : Page
         ShowNotice(overview.IsStarting, overview.IsRunning && !isHere && !overview.IsStopping, isElsewhere);
         ShowScreen(overview.IsRunning || overview.IsStarting);
         ShowResources(overview.IsRunning && !overview.IsStopping);
-        await ShowIconsAsync([.. overview.Apps.Take(MostIcons)]);
     }
 
     /// <summary>What Android costs to the computer, measured each time that the page is refreshed.</summary>
@@ -263,7 +267,7 @@ internal sealed partial class AndroidPage : Page
         network.Show(received + sent, Units.Rate(received + sent), Texts.Get("ReceivedSent", Units.Rate(received), Units.Rate(sent)));
     }
 
-    /// <summary>A picture of the phone while Android is off, a dark screen behind Android otherwise.</summary>
+    /// <summary>The screen of Vertolis while Android is off, which fades into a dark screen behind Android.</summary>
     private void ShowScreen(bool isOn)
     {
         if (isOn == isAndroidOn)
@@ -273,10 +277,7 @@ internal sealed partial class AndroidPage : Page
         // The phone will not show again.
         PhoneRing.IsActive &= isOn;
         isAndroidOn = isOn;
-        Display.Background = isOn ? ScreenOff : null;
-        WallpaperFrame.Visibility = isOn ? Visibility.Collapsed : Visibility.Visible;
-        Dock.Visibility = isOn ? Visibility.Collapsed : Visibility.Visible;
-        Clock.Opacity = isOn ? 0 : 1;
+        _ = FadeAsync(Asleep, !isOn, Change);
     }
 
     /// <summary>Over the screen, what Android does while it is not shown here.</summary>
@@ -340,21 +341,6 @@ internal sealed partial class AndroidPage : Page
         };
     }
 
-    private async Task ShowIconsAsync(IReadOnlyList<InstalledApp> apps)
-    {
-        var wanted = string.Join(' ', apps.Select(app => $"{app.Package}/{app.Updated}"));
-        if (wanted == shownIcons)
-        {
-            return;
-        }
-        shownIcons = wanted;
-        Dock.Children.Clear();
-        foreach (var app in apps)
-        {
-            Dock.Children.Add(new Image { Width = IconSize, Height = IconSize, Source = await IconFile.LoadAsync(app.Icon) });
-        }
-    }
-
     private void AddCard(Format choice, int index)
     {
         var row = index / 2;
@@ -398,7 +384,7 @@ internal sealed partial class AndroidPage : Page
     /// <summary>Turns a ring in the middle of the screen if Android takes a while to show the phone again.</summary>
     private async void WaitForPhone()
     {
-        if (phoneScreen is not { } screen)
+        if (phoneScreen is not { } screen || !isPhoneHere)
         {
             return;
         }
@@ -429,13 +415,18 @@ internal sealed partial class AndroidPage : Page
             Body.Opacity = 1;
             return Task.CompletedTask;
         }
+        return FadeAsync(Body, shown, shown ? DeviceIn : DeviceOut);
+    }
+
+    private static Task FadeAsync(UIElement element, bool shown, Duration duration)
+    {
         var animation = new DoubleAnimation
         {
             To = shown ? 1 : 0,
-            Duration = shown ? DeviceIn : DeviceOut,
+            Duration = duration,
             EasingFunction = new CubicEase { EasingMode = shown ? EasingMode.EaseOut : EasingMode.EaseIn },
         };
-        Storyboard.SetTarget(animation, Body);
+        Storyboard.SetTarget(animation, element);
         Storyboard.SetTargetProperty(animation, "Opacity");
         var story = new Storyboard();
         story.Children.Add(animation);
@@ -532,8 +523,7 @@ internal sealed partial class AndroidPage : Page
         hasDrawnCorners = radius > 0;
         Device.Padding = new Thickness(bezel);
         Device.CornerRadius = new CornerRadius(radius + bezel + Device.BorderThickness.Left);
-        Display.CornerRadius = WallpaperFrame.CornerRadius = new CornerRadius(radius);
-        Clock.Visibility = height < SmallSide - 40 ? Visibility.Collapsed : Visibility.Visible;
+        Display.CornerRadius = Asleep.CornerRadius = new CornerRadius(radius);
 
         // The drawing has its camera and its keys only upright.
         var bezelCamera = Math.Min(BezelCameraSize, bezel * 0.45);
@@ -570,9 +560,8 @@ internal sealed partial class AndroidPage : Page
         Device.Translation = default;
         PowerKey.Visibility = VolumeKey.Visibility = BezelCamera.Visibility = Visibility.Collapsed;
         var radius = official.Radius * scale;
-        Device.CornerRadius = Display.CornerRadius = WallpaperFrame.CornerRadius = new CornerRadius(radius);
+        Device.CornerRadius = Display.CornerRadius = Asleep.CornerRadius = new CornerRadius(radius);
         var (width, height) = (official.Screen.Width * scale, official.Screen.Height * scale);
-        Clock.Visibility = height < SmallSide - 40 ? Visibility.Collapsed : Visibility.Visible;
         ResizeScreen(width, height, atOnce);
     }
 
@@ -602,6 +591,17 @@ internal sealed partial class AndroidPage : Page
 
     private void ResizeScreen(double width, double height, bool atOnce)
     {
+        AsleepLogo.Width = AsleepLogo.Height = Math.Clamp(LogoShare * Math.Min(width, height), SmallestLogo, LargestLogo);
+        AsleepContent.MaxWidth = width;
+        AsleepContent.Margin = new Thickness(0, 0, 0, AsleepRaise * height);
+        if (resizing is not null && screenSize == (width, height))
+        {
+            return;
+        }
+        // A size measured once the page has taken the new shape replaces the one under way.
+        resizing?.Stop();
+        resizing = null;
+        screenSize = (width, height);
         // While Android shows in it, the screen takes its new size at once, as Android does.
         if (atOnce || isAndroidOn)
         {
@@ -613,9 +613,14 @@ internal sealed partial class AndroidPage : Page
         Animate(story, "Height", Display.Height, height);
         story.Completed += (_, _) =>
         {
-            story.Stop();
-            (Display.Width, Display.Height) = (width, height);
+            if (resizing == story)
+            {
+                story.Stop();
+                resizing = null;
+                (Display.Width, Display.Height) = (width, height);
+            }
         };
+        resizing = story;
         story.Begin();
     }
 

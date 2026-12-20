@@ -71,7 +71,7 @@ internal sealed partial class MainWindow : Window
         {
             overview = await Overview.ReadAsync();
             await ShowAppsAsync();
-            await android.ShowAsync(overview);
+            android.Show(overview);
             settings.ShowVersion(overview.Version);
             if (Shown is { } app)
             {
