@@ -97,7 +97,10 @@ class RequestHandler(
             }
             "save_file" -> store.save(request.getInt("port"), request.getLong("size"), request.getString("name"))
             "allow_adb" -> done { adb.allow(request.getString("key")) }
-            "relay" -> done { Relay.start(request.getInt("port"), request.getInt("target")) }
+            "relay" -> done {
+                val target = request.getInt("target")
+                Relay.start(request.getInt("port"), target, sharing.address(target))
+            }
             "details" -> manager.describe(request.getString("package"))
             "allow" -> done {
                 manager.allow(request.getString("package"), request.getString("permission"), request.getBoolean("granted"))

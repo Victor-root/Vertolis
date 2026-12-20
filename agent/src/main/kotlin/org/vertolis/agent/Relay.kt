@@ -14,16 +14,13 @@ object Relay {
     private const val TAG = "VertolisAgent"
     private const val BUFFER = 1 shl 16
 
-    /** Java would choose the one of IPv6, where adb does not listen. */
-    private val LOCAL_ADDRESS = InetAddress.getByName("127.0.0.1")
-
     private val threads = Executors.newCachedThreadPool()
 
-    /** [port] is the one where the desktop waits, [target] the one that something in Android listens on. */
-    fun start(port: Int, target: Int) = threads.execute {
+    /** [port] is the one where the desktop waits, [target] the one that something in Android listens on, at [address]. */
+    fun start(port: Int, target: Int, address: InetAddress) = threads.execute {
         try {
             HostSocket(port).use { host ->
-                Socket(LOCAL_ADDRESS, target).use { local ->
+                Socket(address, target).use { local ->
                     local.tcpNoDelay = true
                     val answers = threads.submit {
                         copy(local.getInputStream(), host.output)
