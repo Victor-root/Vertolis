@@ -122,8 +122,22 @@
                                                 Width="1000"
                                                 Height="1000" />
                                         </Canvas>
+                                        <!--  Android fades out to a screen turned off while it changes, and back in.  -->
+                                        <Border
+                                            x:Name="PhoneVeil"
+                                            Background="Black"
+                                            IsHitTestVisible="False" />
                                     </Grid>
                                 </ContentControl>
+                                <!--  While Android takes the new shape of the phone, if it takes a while.  -->
+                                <ProgressRing
+                                    x:Name="PhoneRing"
+                                    Width="28"
+                                    Height="28"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center"
+                                    Foreground="White"
+                                    IsActive="False" />
                                 <Grid
                                     x:Name="Notice"
                                     Background="#C7101413"

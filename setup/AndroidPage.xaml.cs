@@ -41,6 +41,11 @@ internal sealed partial class AndroidPage : Page
     private const string RecordGlyph = "\uE7C8";
     private const string StopGlyph = "\uE71A";
     private static readonly Duration Change = new(TimeSpan.FromMilliseconds(250));
+    /// <summary>A device that takes another shape fades out, its screen already turned off, and the new one in.</summary>
+    private static readonly Duration DeviceOut = new(TimeSpan.FromMilliseconds(120));
+    private static readonly Duration DeviceIn = new(TimeSpan.FromMilliseconds(200));
+    /// <summary>A shorter change needs no sign that Android works.</summary>
+    private static readonly TimeSpan RingDelay = TimeSpan.FromMilliseconds(500);
     private static readonly TimeSpan ReportPause = TimeSpan.FromMilliseconds(20);
     private static readonly Brush ScreenOff = new SolidColorBrush(Microsoft.UI.Colors.Black);
     /// <summary>Above the page, for the shadow of the drawn frame.</summary>
@@ -133,12 +138,13 @@ internal sealed partial class AndroidPage : Page
 
     /// <summary>The main window, as Windows knows it.</summary>
     private nint host;
+    private PhoneScreen? phoneScreen;
 
     /// <summary>The page shows the phone in the main window.</summary>
     public void ShowIn(nint window)
     {
         host = window;
-        PhoneScreen.Follow(window, Phone, PhoneSurface);
+        phoneScreen = PhoneScreen.Follow(window, Phone, PhoneVeil, PhoneSurface);
     }
 
     /// <summary>Until the background program knows where the screen is, so that Android opens there.</summary>
@@ -264,6 +270,8 @@ internal sealed partial class AndroidPage : Page
         {
             return;
         }
+        // The phone will not show again.
+        PhoneRing.IsActive &= isOn;
         isAndroidOn = isOn;
         Display.Background = isOn ? ScreenOff : null;
         WallpaperFrame.Visibility = isOn ? Visibility.Collapsed : Visibility.Visible;
@@ -369,8 +377,10 @@ internal sealed partial class AndroidPage : Page
         try
         {
             // The phone fades out before its place takes the new shape, and back in once Android has too.
-            await VeilPhoneAsync(true);
+            await Task.WhenAll(VeilPhoneAsync(true), HideDeviceAsync());
             Select(name);
+            _ = FadeDeviceAsync(true);
+            WaitForPhone();
             await BackgroundProgram.ChangeSettingAsync("phone_format", name);
             Failure.IsOpen = false;
         }
@@ -378,8 +388,59 @@ internal sealed partial class AndroidPage : Page
         {
             ShowFailure(e);
             Select(previous ?? name);
+            _ = FadeDeviceAsync(true);
             await VeilPhoneAsync(false);
         }
+    }
+
+    /// <summary>Turns a ring in the middle of the screen if Android takes a while to show the phone again.</summary>
+    private async void WaitForPhone()
+    {
+        if (phoneScreen is not { } screen)
+        {
+            return;
+        }
+        var showing = screen.ShowingAsync();
+        if (await Task.WhenAny(showing, Task.Delay(RingDelay)) != showing)
+        {
+            PhoneRing.IsActive = true;
+            await showing;
+            PhoneRing.IsActive = false;
+        }
+    }
+
+    /// <summary>Once its screen has turned off.</summary>
+    private async Task HideDeviceAsync()
+    {
+        if (phoneScreen is { } screen)
+        {
+            await screen.HideAsync();
+        }
+        await FadeDeviceAsync(false);
+    }
+
+    /// <summary>Only the device that shows the phone here changes in sight.</summary>
+    private Task FadeDeviceAsync(bool shown)
+    {
+        if (!isPhoneHere)
+        {
+            Body.Opacity = 1;
+            return Task.CompletedTask;
+        }
+        var animation = new DoubleAnimation
+        {
+            To = shown ? 1 : 0,
+            Duration = shown ? DeviceIn : DeviceOut,
+            EasingFunction = new CubicEase { EasingMode = shown ? EasingMode.EaseOut : EasingMode.EaseIn },
+        };
+        Storyboard.SetTarget(animation, Body);
+        Storyboard.SetTargetProperty(animation, "Opacity");
+        var story = new Storyboard();
+        story.Children.Add(animation);
+        var done = new TaskCompletionSource();
+        story.Completed += (_, _) => done.TrySetResult();
+        story.Begin();
+        return done.Task;
     }
 
     /// <summary>Only a phone that shows in this page needs a veil, without which it changes all the same.</summary>
@@ -389,14 +450,22 @@ internal sealed partial class AndroidPage : Page
         {
             return;
         }
-        try
+        if (on && phoneScreen is { } screen)
         {
-            await BackgroundProgram.AskAsync(new JsonObject { ["type"] = "veil_phone", ["on"] = on });
+            await screen.HideAsync();
         }
-        catch (Exception e) when (e is IOException or TimeoutException or InvalidOperationException)
+        // Away from the window, whose fades go on meanwhile.
+        await Task.Run(async () =>
         {
-            // The background program may be ending, and the phone with it.
-        }
+            try
+            {
+                await BackgroundProgram.AskAsync(new JsonObject { ["type"] = "veil_phone", ["on"] = on });
+            }
+            catch (Exception e) when (e is IOException or TimeoutException or InvalidOperationException)
+            {
+                // The background program may be ending, and the phone with it.
+            }
+        });
     }
 
     private void Select(string name)
@@ -615,12 +684,15 @@ internal sealed partial class AndroidPage : Page
         Turn.IsEnabled = false;
         try
         {
-            await VeilPhoneAsync(true);
+            await Task.WhenAll(VeilPhoneAsync(true), HideDeviceAsync());
             ShowTurned((bool)(await BackgroundProgram.AskAsync(new JsonObject { ["type"] = "turn_phone" }))!);
+            _ = FadeDeviceAsync(true);
+            WaitForPhone();
         }
         catch (Exception failure)
         {
             ShowFailure(failure);
+            _ = FadeDeviceAsync(true);
             await VeilPhoneAsync(false);
         }
         Turn.IsEnabled = true;

@@ -262,6 +262,8 @@ enum Command {
     SetHome(Option<Home>),
     /// Whether the window of the display shows in the main window of Vertolis.
     Embed(u32, bool),
+    /// Whether the main window hides the display while it changes.
+    Veil(u32, bool),
 }
 
 pub struct Desktop {
@@ -356,6 +358,11 @@ impl Desktop {
     /// Where the main window keeps room for the phone, or none while it does not show it.
     pub fn set_home(&self, home: Option<Home>) {
         self.send(Command::SetHome(home));
+    }
+
+    /// In the main window, the page fades the display out until it is unveiled, then back in.
+    pub fn veil(&self, display: u32, veiled: bool) {
+        self.send(Command::Veil(display, veiled));
     }
 
     /// Takes effect the next time that the window is shown.
@@ -786,6 +793,8 @@ struct DisplayWindow {
     embedded: bool,
     /// Whether it may be seen there, once Android has laid it out.
     revealed: bool,
+    /// Hidden by the page while it changes.
+    veiled: bool,
     /// What the engine draws in instead of its window, while embedded.
     surface: Option<Surface>,
     /// The main window that has the surface.
@@ -899,6 +908,12 @@ impl Windows {
                 self.displays.clear();
             }
             Command::SetHome(home) => self.set_home(home),
+            Command::Veil(display, veiled) => {
+                let entry = self.displays.entry(display).or_default();
+                if std::mem::replace(&mut entry.veiled, veiled) != veiled && entry.embedded {
+                    self.show_at_home(display);
+                }
+            }
             Command::Embed(display, embedded) => {
                 let entry = self.displays.entry(display).or_default();
                 if std::mem::replace(&mut entry.embedded, embedded) && !embedded {
@@ -981,7 +996,7 @@ impl Windows {
             }
         }
         let surface = entry.surface.filter(|_| entry.given_to != Some(home.window));
-        let shown = entry.is_at_home().then_some(handle);
+        let shown = (entry.is_at_home() && !entry.veiled).then_some(handle);
         if home.show(shown, surface) && surface.is_some() {
             entry.given_to = Some(home.window);
         }

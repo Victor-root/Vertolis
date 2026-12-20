@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.System;
 
@@ -46,20 +47,32 @@ internal sealed partial class PhoneScreen
     /// <summary>ISwapChainPanelNative2, whose fifth function takes the handle of a composition surface.</summary>
     private static readonly Guid PanelWithHandle = new("88fd8248-10da-4810-bb4c-010dd27faea9");
     private const int SetSwapChainHandleSlot = 4;
+    /// <summary>The phone fades out quickly before it changes, and back in more slowly once it has.</summary>
+    private static readonly Duration FadeOut = new(TimeSpan.FromMilliseconds(150));
+    private static readonly Duration FadeIn = new(TimeSpan.FromMilliseconds(250));
     /// <summary>Posted by the background program with the window of the engine, none to hide the phone, and a new surface if any.</summary>
     private static readonly uint PhoneMessage = RegisterWindowMessage("Vertolis.Phone");
 
     private readonly ContentControl phone;
+    /// <summary>The black of a screen turned off, over Android, which fades in and out.</summary>
+    private readonly UIElement veil;
     private readonly SwapChainPanel surface;
     private readonly ScaleTransform scale = new();
     /// <summary>The window of the engine, which takes the keys, while the phone shows.</summary>
     private nint engine;
     /// <summary>Owned by this program.</summary>
     private nint surfaceHandle;
+    private bool isShown;
+    private Storyboard? fade;
+    /// <summary>Ends with the fade under way, or when another one replaces it.</summary>
+    private TaskCompletionSource? faded;
+    /// <summary>Ends when the phone starts to show again.</summary>
+    private TaskCompletionSource showing = new();
 
-    private PhoneScreen(ContentControl phone, SwapChainPanel surface)
+    private PhoneScreen(ContentControl phone, UIElement veil, SwapChainPanel surface)
     {
         this.phone = phone;
+        this.veil = veil;
         this.surface = surface;
         surface.RenderTransform = scale;
         phone.SizeChanged += (_, args) =>
@@ -96,11 +109,63 @@ internal sealed partial class PhoneScreen
     }
 
     /// <summary>Shows the phone that the background program sends to the window.</summary>
-    public static unsafe void Follow(nint window, ContentControl phone, SwapChainPanel surface)
+    public static unsafe PhoneScreen Follow(nint window, ContentControl phone, UIElement veil, SwapChainPanel surface)
     {
-        var screen = new PhoneScreen(phone, surface);
+        var screen = new PhoneScreen(phone, veil, surface);
         // The main window lives as long as the program, and the phone too.
         SetWindowSubclass(window, &Procedure, SubclassId, GCHandle.ToIntPtr(GCHandle.Alloc(screen)));
+        return screen;
+    }
+
+    /// <summary>Fades the phone out before its place changes. The background program shows it again.</summary>
+    public Task HideAsync() => FadeAsync(false);
+
+    /// <summary>Until the phone starts to show again.</summary>
+    public Task ShowingAsync() => isShown ? Task.CompletedTask : showing.Task;
+
+    private Task FadeAsync(bool shown)
+    {
+        if (shown == isShown)
+        {
+            return faded?.Task ?? Task.CompletedTask;
+        }
+        isShown = shown;
+        if (shown)
+        {
+            showing.TrySetResult();
+        }
+        else if (showing.Task.IsCompleted)
+        {
+            showing = new TaskCompletionSource();
+        }
+        // From where the previous fade has got to.
+        var opacity = veil.Opacity;
+        fade?.Stop();
+        faded?.TrySetResult();
+        veil.Opacity = opacity;
+        phone.Visibility = Visibility.Visible;
+        var animation = new DoubleAnimation
+        {
+            To = shown ? 0 : 1,
+            Duration = shown ? FadeIn : FadeOut,
+            EasingFunction = new CubicEase { EasingMode = shown ? EasingMode.EaseOut : EasingMode.EaseIn },
+        };
+        Storyboard.SetTarget(animation, veil);
+        Storyboard.SetTargetProperty(animation, "Opacity");
+        var story = new Storyboard();
+        story.Children.Add(animation);
+        var done = new TaskCompletionSource();
+        story.Completed += (_, _) =>
+        {
+            if (!isShown)
+            {
+                phone.Visibility = Visibility.Collapsed;
+            }
+            done.TrySetResult();
+        };
+        (fade, faded) = (story, done);
+        story.Begin();
+        return done.Task;
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
@@ -137,7 +202,7 @@ internal sealed partial class PhoneScreen
             surfaceHandle = newSurface;
         }
         this.engine = engine;
-        phone.Visibility = engine != 0 ? Visibility.Visible : Visibility.Collapsed;
+        _ = FadeAsync(engine != 0);
     }
 
     /// <summary>In pixels of the screen of the phone.</summary>

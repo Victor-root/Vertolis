@@ -103,8 +103,10 @@ pub struct Session {
     recording: Cell<Option<Instant>>,
     /// What the main window wants Android to draw over the phone.
     home_cover: RefCell<Option<Cover>>,
-    /// Whether Android veils the phone while it changes.
+    /// Whether the phone is veiled while it changes, by the page that shows it or by Android.
     phone_veiled: Cell<bool>,
+    /// Whether Android draws the veil, which only a window of its own needs.
+    android_veils: Cell<bool>,
 }
 
 #[derive(Default)]
@@ -168,6 +170,7 @@ impl Session {
             recording: Cell::default(),
             home_cover: RefCell::default(),
             phone_veiled: Cell::default(),
+            android_veils: Cell::default(),
         }
     }
 
@@ -456,7 +459,8 @@ impl Session {
                 known.at_home != at_home || known.phone != Some(shape)
             });
         if changes {
-            self.veil_phone(true, false).await;
+            let stays_in_page = at_home && self.read(MAIN_DISPLAY, |known| known.at_home);
+            self.veil_phone_with(true, false, !stays_in_page).await;
         }
         let opened = self.change_phone(at_home).await;
         if opened.is_err() {
@@ -465,11 +469,33 @@ impl Session {
         opened
     }
 
-    /// Returns whether Android veils the phone.
+    /// Returns whether the phone is veiled. In the main window, the page fades it out and back in
+    /// itself; in a window of its own, Android draws the veil.
     pub async fn veil_phone(&self, on: bool, at_once: bool) -> bool {
+        let in_page = self.read(MAIN_DISPLAY, |known| known.at_home);
+        self.veil_phone_with(on, at_once, !in_page).await
+    }
+
+    async fn veil_phone_with(&self, on: bool, at_once: bool, by_android: bool) -> bool {
         if self.phone_veiled.get() == on {
             return on;
         }
+        if on {
+            self.desktop.veil(MAIN_DISPLAY, true);
+            let by_android = by_android && self.veil_android(true, at_once).await;
+            self.android_veils.set(by_android);
+        } else {
+            // The page fades the phone back in once Android no longer veils it.
+            if self.android_veils.replace(false) {
+                self.veil_android(false, true).await;
+            }
+            self.desktop.veil(MAIN_DISPLAY, false);
+        }
+        self.phone_veiled.set(on);
+        on
+    }
+
+    async fn veil_android(&self, on: bool, at_once: bool) -> bool {
         let veiled = match self.agent() {
             Ok(agent) => agent.veil(MAIN_DISPLAY, on, at_once).await,
             Err(e) => Err(e),
@@ -477,9 +503,7 @@ impl Session {
         if let Err(e) = &veiled {
             log::warn!("the phone is not veiled: {e:#}");
         }
-        let is_veiled = on && veiled.is_ok();
-        self.phone_veiled.set(is_veiled);
-        is_veiled
+        veiled.is_ok()
     }
 
     /// Shows the phone that Android has laid out, and lifts the veil.
