@@ -114,8 +114,8 @@
                                     UseSystemFocusVisuals="False"
                                     Visibility="Collapsed">
                                     <Grid AllowDrop="True" Background="Transparent">
-                                        <!--  The surface always shows Android in a square of this size, scaled to the screen, here twice, each without some corners. Dropped files would not reach the page over them.  -->
-                                        <Canvas>
+                                        <!--  The surface always shows Android in a square of this size, scaled to the screen, here twice, each without some corners. Dropped files would not reach the page over them. Fully opaque, Windows could hand one of them straight to the screen, a moment apart from the other.  -->
+                                        <Canvas Opacity="0.999">
                                             <SwapChainPanel
                                                 x:Name="PhoneAcross"
                                                 IsHitTestVisible="False"
