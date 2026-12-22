@@ -123,8 +123,7 @@ ADB_ADDRESS_PROPERTY = "service.adb.listen_addrs=tcp:localhost:5555"
 SUPERUSER = "system/xbin/su"
 SUPERUSER_MODE = stat.S_IFREG | stat.S_ISUID | 0o750
 
-# Turn the code of Android into text and back, to add to its package manager what lets microG pass for the
-# services of Google: the same as in LineageOS, for the key of microG only. See microg/.
+# Turn the code of Android into text and back, to add the classes of services/ to its package manager.
 GOOGLE_MAVEN = "https://dl.google.com/android/maven2"
 MAVEN_CENTRAL = "https://repo1.maven.org/maven2"
 SMALI_TOOLS = {
@@ -139,21 +138,41 @@ SMALI_TOOLS = {
     "jcommander-1.85.jar": f"{MAVEN_CENTRAL}/org/jcommander/jcommander/1.85/jcommander-1.85.jar",
 }
 PLATFORM = "android-37.0"
-MICROG = HERE / "microg"
-MICROG_HELPER = "com/android/server/pm/MicroGSignature"
-# Where the package manager gives out the description of a package, the last thing that it does.
-PACKAGE_DESCRIBED = """\
+SERVICES = HERE / "services"
+PACKAGE_MANAGER = "com/android/server/pm"
+# Each class of services/, then the code of Android that calls it: the file, where the call goes, which is
+# between these two parts, and the call.
+SERVICES_CALLS = {
+    # Lets microG pass for the services of Google in each description of a package that Android gives out,
+    # as LineageOS does.
+    "MicroGSignature": (
+        "ComputerEngine",
+        """\
     invoke-virtual {v2, v0}, Landroid/content/pm/PackageInfo;->setIsAppMetadataVerified(Z)V
 
     :cond_cd
-    return-object v2
-"""
-MICROG_CALL = f"""\
+""",
+        "    return-object v2\n",
+        """\
     move-object/from16 v3, p1
 
-    invoke-static {{v2, v3}}, L{MICROG_HELPER};->apply(Landroid/content/pm/PackageInfo;Lcom/android/server/pm/pkg/PackageState;)V
+    invoke-static {v2, v3}, Lcom/android/server/pm/MicroGSignature;->apply(Landroid/content/pm/PackageInfo;Lcom/android/server/pm/pkg/PackageState;)V
 
-"""
+""",
+    ),
+    # Unpacks the libraries of ARM apps, once Android has found the processor that a package is made for.
+    "ArmLibraries": (
+        "PackageAbiHelperImpl",
+        "    invoke-direct {v0, v3, v1}, Landroid/util/Pair;-><init>(Ljava/lang/Object;Ljava/lang/Object;)V\n\n",
+        "    return-object v0\n",
+        """\
+    move-object/from16 v1, p1
+
+    invoke-static {v1, v0}, Lcom/android/server/pm/ArmLibraries;->unpack(Lcom/android/server/pm/pkg/AndroidPackage;Landroid/util/Pair;)V
+
+""",
+    ),
+}
 # Compiled before the change, Android compiles it again at the first start.
 SERVICES_COMPILED = ("oat/x86_64/services.art", "oat/x86_64/services.odex", "oat/x86_64/services.vdex")
 
@@ -465,9 +484,8 @@ def smali(tool, *arguments):
     return run("java", "-cp", ":".join(map(str, tools)), f"com.android.tools.smali.{tool}.Main", *arguments)
 
 
-def let_microg_pass(system, build_tools, work):
-    """Adds the code of microg/ to the package manager of Android, which runs it on each description of a
-    package that it gives out."""
+def change_package_manager(system, build_tools, work):
+    """Adds the classes of services/ to the package manager of Android, with their calls."""
     framework = system / "system/framework"
     services = framework / "services.jar"
     work = work / "services"
@@ -482,20 +500,20 @@ def let_microg_pass(system, build_tools, work):
     run(build_tools / "d8", "--min-api", 36, "--release", "--output", split, *(original / name for name in dexes))
 
     platform = build_tools.parents[1] / "platforms" / PLATFORM / "android.jar"
-    run("javac", "--release", 17, "-d", helper, "-cp", platform, *sorted(MICROG.rglob("*.java")))
+    run("javac", "--release", 17, "-d", helper, "-cp", platform, *sorted(SERVICES.rglob("*.java")))
     run(build_tools / "d8", "--min-api", 36, "--release", "--lib", platform, "--classpath", helper,
-        "--output", helper, helper / f"{MICROG_HELPER}.class")
+        "--output", helper, *(helper / PACKAGE_MANAGER / f"{name}.class" for name in SERVICES_CALLS))
 
     target = next(dex for dex in sorted(split.glob("*.dex")) if "Lcom/android/server/pm/ComputerEngine;"
                   in smali("baksmali", "list", "classes", dex).split())
     smali("baksmali", "disassemble", target, "-o", code)
     smali("baksmali", "disassemble", helper / "classes.dex", "-o", code)
-    engine = code / "com/android/server/pm/ComputerEngine.smali"
-    text = engine.read_text()
-    if text.count(PACKAGE_DESCRIBED) != 1:
-        sys.exit("the package manager is not what was expected, the base image changed")
-    returned = "    return-object v2\n"
-    engine.write_text(text.replace(PACKAGE_DESCRIBED, PACKAGE_DESCRIBED.removesuffix(returned) + MICROG_CALL + returned))
+    for caller, before, after, call in SERVICES_CALLS.values():
+        path = code / PACKAGE_MANAGER / f"{caller}.smali"
+        text = path.read_text()
+        if text.count(before + after) != 1:
+            sys.exit(f"{caller} is not what was expected, the base image changed")
+        path.write_text(text.replace(before + after, before + call + after))
     # Newer versions of the format come out broken, Android reads this one as well.
     smali("smali", "assemble", code, "--api", 34, "-o", target)
 
@@ -512,14 +530,14 @@ def let_microg_pass(system, build_tools, work):
         for path in (framework / name, framework / f"{name}.fsv_meta"):
             path.unlink()
     (framework / "services.jar.fsv_meta").unlink()
-    add_files(system, {"system/etc/microg.xml": MICROG / "microg.xml"})
+    add_files(system, {"system/etc/microg.xml": SERVICES / "microg.xml"})
 
 
 def customize(partitions, gpu_driver, build_tools, debug, work):
     system, system_ext, product, vendor, odm = (
         unpack(partitions, name, work) for name in ("system", "system_ext", "product", "vendor", "odm")
     )
-    let_microg_pass(system, build_tools, work)
+    change_package_manager(system, build_tools, work)
     # The ARM translator shows it to ARM apps as /proc/cpuinfo, empty otherwise: the games made with Unity
     # then see no processor and never end loading. It lists as many as the engine gives at most.
     add_files(system, {"system/etc/berberis/cpuinfo.arm64.txt": HERE / "cpuinfo.arm64.txt"})

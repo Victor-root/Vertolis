@@ -1,6 +1,6 @@
 //! microG, the free replacement of the services of Google, which apps of Google Play often need. Vertolis
 //! downloads it from its makers when the user turns it on, and installs it in Android. The image of Android
-//! lets it pass for the services of Google, see `image/microg`.
+//! lets it pass for the services of Google, see `image/services`.
 
 use std::io;
 use std::io::Read;
