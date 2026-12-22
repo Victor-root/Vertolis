@@ -16,7 +16,29 @@ internal static partial class User32
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool ComeInFront(nint window);
 
+    /// <param name="placement">Its first field must hold its size.</param>
+    [LibraryImport("user32.dll", EntryPoint = "GetWindowPlacement")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool ReadPlacement(nint window, ref Placement placement);
+
+    [LibraryImport("user32.dll", EntryPoint = "SetWindowPlacement")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool Place(nint window, in Placement placement);
+
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool AllowSetForegroundWindow(uint process);
+
+    /// <summary><c>WINDOWPLACEMENT</c>.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Placement
+    {
+        public int Length;
+        public uint Flags;
+        public uint Command;
+        public int MinimizedX, MinimizedY;
+        public int MaximizedX, MaximizedY;
+        /// <summary>Where the window is when it is neither minimized nor maximized.</summary>
+        public int Left, Top, Right, Bottom;
+    }
 }

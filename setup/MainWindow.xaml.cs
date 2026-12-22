@@ -27,6 +27,7 @@ internal sealed partial class MainWindow : Window
         InitializeComponent();
         WindowFrame.Apply(this, Root, Header, "Vertolis");
         WindowFrame.Center(this, WidthInPixels, HeightInPixels);
+        SavedPlacement.Restore(this);
         WindowFrame.Limit(this, SmallestWidth, SmallestHeight);
         InstallItem.Content = Texts.Get("InstallApp");
         JournalItem.Content = Texts.Get("Journal");
@@ -51,8 +52,17 @@ internal sealed partial class MainWindow : Window
                 refresh.Stop();
             }
         };
+        // Windows may end the program without closing its window.
+        Activated += (_, args) =>
+        {
+            if (args.WindowActivationState == WindowActivationState.Deactivated)
+            {
+                SavedPlacement.Save(this);
+            }
+        };
         Closed += (_, _) =>
         {
+            SavedPlacement.Save(this);
             refresh.Stop();
             journal.Pause();
         };
