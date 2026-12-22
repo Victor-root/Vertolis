@@ -363,6 +363,12 @@
   <data name="AppWindowSizeHint" xml:space="preserve">
     <value>Quand l'application s'ouvre dans sa propre fenêtre.</value>
   </data>
+  <data name="HighResolution" xml:space="preserve">
+    <value>Affichage haute résolution</value>
+  </data>
+  <data name="HighResolutionHint" xml:space="preserve">
+    <value>À activer si l'affichage de l'application est déformé. L'application se ferme si elle est ouverte.</value>
+  </data>
   <data name="Shortcut" xml:space="preserve">
     <value>Raccourci dans le menu Démarrer</value>
   </data>

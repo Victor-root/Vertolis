@@ -12,6 +12,7 @@ internal sealed partial class AppPage : Page
     private const double RoomAboveActions = 18;
 
     private readonly ChoiceList windowSize;
+    private readonly Switch highResolution;
     private readonly Switch shortcut;
     private InstalledApp? shown;
     /// <summary>What is shown may not be true any more, even if nothing seems to have changed.</summary>
@@ -47,9 +48,12 @@ internal sealed partial class AppPage : Page
                 .. Format.WindowSizes(),
             ],
             size => ChangeApp("window_size", size));
+        highResolution = new Switch(wanted =>
+            Run("use_high_resolution", null, new JsonObject { ["wanted"] = wanted }));
         shortcut = new Switch(wanted => ChangeApp("shortcut", wanted));
         var display = new RowGroup();
         display.Add(new SettingRow("", "AppWindowSize", windowSize.Control));
+        display.Add(new SettingRow("", "HighResolution", highResolution.Control));
         display.Add(new SettingRow("", "Shortcut", shortcut.Control));
         DisplayRows.Children.Add(display);
 
@@ -107,6 +111,7 @@ internal sealed partial class AppPage : Page
         Version.Text = Texts.Get("Version", app.Version);
         PackageName.Text = app.Package;
         windowSize.Show(app.WindowSize);
+        highResolution.Show(app.Details is { HasHighResolution: true });
         shortcut.Show(app.HasShortcut);
         NoDetails.Visibility = app.Details is null ? Visibility.Visible : Visibility.Collapsed;
         Space.Visibility = app.Details is null ? Visibility.Collapsed : Visibility.Visible;
@@ -251,6 +256,7 @@ internal sealed partial class AppPage : Page
         Open.IsEnabled = OpenElsewhere.IsEnabled = Uninstall.IsEnabled = !isBusy;
         ClearCache.IsEnabled = ClearData.IsEnabled = PermissionSection.IsHitTestVisible = !isBusy;
         ForceStop.IsEnabled = !isBusy && isRunning;
+        highResolution.Control.IsEnabled = !isBusy;
     }
 
     private Task AskAsync(string type, JsonObject? more = null)

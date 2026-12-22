@@ -61,6 +61,10 @@ pub enum Request {
         permission: String,
         granted: bool,
     },
+    UseHighResolution {
+        package: String,
+        wanted: bool,
+    },
     ForceStop {
         package: String,
     },

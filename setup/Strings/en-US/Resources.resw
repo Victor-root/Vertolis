@@ -363,6 +363,12 @@
   <data name="AppWindowSizeHint" xml:space="preserve">
     <value>When the app opens in its own window.</value>
   </data>
+  <data name="HighResolution" xml:space="preserve">
+    <value>High resolution display</value>
+  </data>
+  <data name="HighResolutionHint" xml:space="preserve">
+    <value>To turn on if the app shows a broken layout. The app closes if it is open.</value>
+  </data>
   <data name="Shortcut" xml:space="preserve">
     <value>Start menu shortcut</value>
   </data>

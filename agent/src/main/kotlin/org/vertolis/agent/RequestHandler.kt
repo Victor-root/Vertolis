@@ -105,6 +105,9 @@ class RequestHandler(
             "allow" -> done {
                 manager.allow(request.getString("package"), request.getString("permission"), request.getBoolean("granted"))
             }
+            "use_high_resolution" -> done {
+                manager.useHighResolution(request.getString("package"), request.getBoolean("wanted"))
+            }
             "force_stop" -> done { manager.stop(request.getString("package")) }
             "trust" -> done { manager.trust(request.getString("package")) }
             "clear_cache" -> done { manager.clearCache(request.getString("package")) }
@@ -190,7 +193,7 @@ class RequestHandler(
     private companion object {
         val SLOW_REQUESTS = setOf(
             "receive", "install", "discard", "uninstall", "resize", "details", "allow", "trust", "clear_cache", "clear_data",
-            "hide_phone", "save_file", "screenshot", "stop_recording", "veil",
+            "use_high_resolution", "hide_phone", "save_file", "screenshot", "stop_recording", "veil",
         )
     }
 }

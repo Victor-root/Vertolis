@@ -3,6 +3,8 @@ package org.vertolis.agent
 import android.Manifest
 import android.app.ActivityManager
 import android.app.AppOpsManager
+import android.app.compat.CompatChanges
+import android.app.compat.PackageOverride
 import android.app.usage.StorageStatsManager
 import android.content.Context
 import android.content.pm.ApplicationInfo
@@ -44,6 +46,7 @@ class AppManager(private val context: Context) {
             .put("data_size", stats.dataBytes - stats.cacheBytes)
             // Android deletes such an app when it starts without the translator.
             .put("translated", PRIMARY_PROCESSOR.get(info.applicationInfo) == TRANSLATED_PROCESSOR)
+            .put("high_resolution", CompatChanges.isChangeEnabled(DOWNSCALED_INVERSE, packageName, Process.myUserHandle()))
             .put(
                 "permissions",
                 JSONArray(
@@ -74,6 +77,20 @@ class AppManager(private val context: Context) {
         for (permission in permissions(packageInfo(packageName))) allow(packageName, permission.name, true)
         val exemptions = context.getSystemService(POWER_EXEMPTION_SERVICE)
         ADD_EXEMPTION.invoke(exemptions, packageName)
+    }
+
+    /**
+     * The app gets twice as many pixels in each direction, and Android halves its picture. Some apps only
+     * have a layout for screens as fine as those of phones. A running app would keep its previous size.
+     */
+    fun useHighResolution(packageName: String, wanted: Boolean) {
+        if (wanted) {
+            val enabled = PackageOverride.Builder().setEnabled(true).build()
+            CompatChanges.putPackageOverrides(packageName, HALVED_PICTURE.associateWith { enabled })
+        } else {
+            CompatChanges.removePackageOverrides(packageName, HALVED_PICTURE)
+        }
+        stop(packageName)
     }
 
     fun stop(packageName: String) {
@@ -144,6 +161,12 @@ class AppManager(private val context: Context) {
             Manifest.permission.REQUEST_INSTALL_PACKAGES to "android:request_install_packages",
             Manifest.permission.SYSTEM_ALERT_WINDOW to AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW,
         )
+
+        /** From `CompatModePackages`: the app is scaled, by a half, and grows by as much beforehand. */
+        const val DOWNSCALED = 168419799L
+        const val DOWNSCALE_50 = 176926741L
+        const val DOWNSCALED_INVERSE = 273564678L
+        val HALVED_PICTURE = setOf(DOWNSCALED, DOWNSCALE_50, DOWNSCALED_INVERSE)
 
         /** Not in the public SDK. */
         val PRIMARY_PROCESSOR: Field = ApplicationInfo::class.java.getField("primaryCpuAbi")

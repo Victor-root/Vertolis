@@ -199,6 +199,11 @@ async fn answer(
             agent.allow(&package, &permission, granted).await?;
             keeper.refresh(&package, &agent).await?;
         }
+        Request::UseHighResolution { package, wanted } => {
+            let (agent, _work) = android.lock().await.work().await?;
+            agent.use_high_resolution(&package, wanted).await?;
+            keeper.refresh(&package, &agent).await?;
+        }
         Request::ForceStop { package } => keeper.manage(android, "force_stop", &package).await?,
         Request::ClearCache { package } => keeper.manage(android, "clear_cache", &package).await?,
         Request::ClearData { package } => keeper.manage(android, "clear_data", &package).await?,

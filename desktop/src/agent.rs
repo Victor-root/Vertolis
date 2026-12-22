@@ -354,6 +354,11 @@ impl Agent {
         .await
     }
 
+    pub async fn use_high_resolution(&self, package: &str, wanted: bool) -> Result<()> {
+        self.order(json!({"type": "use_high_resolution", "package": package, "wanted": wanted}))
+            .await
+    }
+
     pub async fn close(&self, task: u32) -> Result<()> {
         self.order(json!({"type": "close", "task": task})).await
     }
